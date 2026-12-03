@@ -3,9 +3,12 @@ import { hoyEnLaPlanta } from '@/lib/dia'
 import { ErrorDeNegocio } from '@/lib/errors'
 import { validar } from '@/lib/http'
 import { auditarSinBloquear } from '@/modules/auth/routes'
-import { requireAuth, requirePermission } from '@/modules/authz/middleware'
+import type { Action } from '@/modules/authz/matrix'
+import { ERROR_AUTH, requireAuth, requirePermission } from '@/modules/authz/middleware'
+import { alcanceDeCuentas, alcanzaA } from './alcance'
 import { cambiarEstadoDeCuenta, crearCuentaBancaria, cuentasConSaldo } from './cuentas'
 import {
+  type TipoDelLibro,
   anularMovimiento,
   gastosPorTipo,
   listarMovimientos,
@@ -13,6 +16,7 @@ import {
   registrarIngreso,
   registrarSaldoInicial,
 } from './libro'
+import { anularTraslado, registrarTraslado } from './traslados'
 import {
   esquemaDeAnulacion,
   esquemaDeCuentaBancaria,
@@ -20,6 +24,7 @@ import {
   esquemaDeEstadoDeCuenta,
   esquemaDeIngreso,
   esquemaDeSaldoInicial,
+  esquemaDeTraslado,
 } from './validation'
 
 /**
@@ -32,6 +37,13 @@ import {
  * decir que algo pasó, pero llega con `payload` en NULL: un movimiento de plata
  * sin la cuenta, el monto y el saldo resultante no sirve para reconstruir un
  * descuadre, que es lo único para lo que se va a leer.
+ *
+ * ── El `pos` solo ve y opera la caja menor ──────────────────────────────────
+ *
+ * Es constraint de servicio, no alcance de la matriz (`alcance.ts`, D1). Los
+ * listados se recortan —nunca devuelven filas de otra cuenta— y pedir otra
+ * cuenta de forma explícita es 403 con el mismo formato y la misma fila
+ * `denied` que un permiso que falta: para quien lo pide, es exactamente eso.
  */
 export async function gastosRoutes(app: FastifyInstance): Promise<void> {
   const contextoDe = (req: FastifyRequest) => ({
@@ -57,7 +69,10 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
     { preHandler: [requireAuth, requirePermission('cuentas', 'ver')] },
     async (req) => {
       const { incluirInactivas } = req.query as { incluirInactivas?: string }
-      return cuentasConSaldo(incluirInactivas === 'si')
+      const alcance = await alcanceDeCuentas(req.user?.roles ?? [])
+      const cuentas = await cuentasConSaldo(incluirInactivas === 'si')
+
+      return cuentas.filter((c) => alcanzaA(alcance, c.id))
     },
   )
 
@@ -114,17 +129,21 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
   app.get(
     '/gastos/movimientos',
     { preHandler: [requireAuth, requirePermission('gastos', 'ver')] },
-    async (req) => {
+    async (req, reply) => {
       const q = req.query as {
         cuentaId?: string
         desde?: string
         hasta?: string
-        tipo?: 'egreso' | 'ingreso' | 'saldo_inicial'
+        tipo?: TipoDelLibro
         incluirAnulados?: string
       }
 
+      const cuentaId = await cuentaPedida(req, reply, q.cuentaId, 'ver')
+      if (cuentaId === FUERA_DE_ALCANCE) return reply
+      if (cuentaId === NINGUNA) return []
+
       return listarMovimientos({
-        cuentaId: q.cuentaId,
+        cuentaId,
         desde: q.desde,
         hasta: q.hasta,
         tipo: q.tipo,
@@ -143,11 +162,15 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
   app.get(
     '/gastos/por-tipo',
     { preHandler: [requireAuth, requirePermission('gastos', 'ver')] },
-    async (req) => {
-      const { desde, hasta } = req.query as { desde?: string; hasta?: string }
+    async (req, reply) => {
+      const q = req.query as { desde?: string; hasta?: string; cuentaId?: string }
       const hoy = hoyEnLaPlanta()
 
-      return gastosPorTipo(desde ?? `${hoy.slice(0, 7)}-01`, hasta ?? hoy)
+      const cuentaId = await cuentaPedida(req, reply, q.cuentaId, 'ver')
+      if (cuentaId === FUERA_DE_ALCANCE) return reply
+      if (cuentaId === NINGUNA) return []
+
+      return gastosPorTipo(q.desde ?? `${hoy.slice(0, 7)}-01`, q.hasta ?? hoy, cuentaId)
     },
   )
 
@@ -157,6 +180,8 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
     async (req, reply) => {
       const datos = validar(esquemaDeEgreso, req.body, reply)
       if (!datos) return
+
+      if ((await cuentaPedida(req, reply, datos.cuentaId, 'crear')) === FUERA_DE_ALCANCE) return reply
 
       try {
         /* La fila la escribe el servicio, dentro de su transacción — ADR-0007. */
@@ -168,9 +193,13 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
     },
   )
 
+  /*
+   * Ingreso y saldo inicial van bajo `registrar`, no `crear` (D1): plata que
+   * ENTRA es plata que alguien declara que existe, y eso es solo del `admin`.
+   */
   app.post(
     '/gastos/ingresos',
-    { preHandler: [requireAuth, requirePermission('gastos', 'crear', { auditaLaRuta: true })] },
+    { preHandler: [requireAuth, requirePermission('gastos', 'registrar', { auditaLaRuta: true })] },
     async (req, reply) => {
       const datos = validar(esquemaDeIngreso, req.body, reply)
       if (!datos) return
@@ -180,14 +209,14 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
         const creado = await registrarIngreso(datos, req.user?.id ?? null, contextoDe(req))
         return reply.code(201).send(creado)
       } catch (err) {
-        return manejarError(err, req, reply, 'gastos', 'gastos:crear')
+        return manejarError(err, req, reply, 'gastos', 'gastos:registrar')
       }
     },
   )
 
   app.post(
     '/gastos/saldo-inicial',
-    { preHandler: [requireAuth, requirePermission('gastos', 'crear', { auditaLaRuta: true })] },
+    { preHandler: [requireAuth, requirePermission('gastos', 'registrar', { auditaLaRuta: true })] },
     async (req, reply) => {
       const datos = validar(esquemaDeSaldoInicial, req.body, reply)
       if (!datos) return
@@ -197,7 +226,7 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
         const creado = await registrarSaldoInicial(datos, req.user?.id ?? null, contextoDe(req))
         return reply.code(201).send(creado)
       } catch (err) {
-        return manejarError(err, req, reply, 'gastos', 'gastos:crear')
+        return manejarError(err, req, reply, 'gastos', 'gastos:registrar')
       }
     },
   )
@@ -218,6 +247,91 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
       }
     },
   )
+
+  // ── Traslados entre cuentas — S2, D2 ──────────────────────────────────────
+
+  /**
+   * Mover plata de una cuenta a otra: las dos patas en una transacción.
+   *
+   * Mismas convenciones que `POST /gastos/egresos` —montos, fechas y errores—
+   * porque para quien lo usa es lo mismo: plata que sale de una cuenta. Solo
+   * que acá entra en otra.
+   */
+  app.post(
+    '/gastos/traslados',
+    { preHandler: [requireAuth, requirePermission('gastos', 'trasladar', { auditaLaRuta: true })] },
+    async (req, reply) => {
+      const datos = validar(esquemaDeTraslado, req.body, reply)
+      if (!datos) return
+
+      try {
+        /* La fila la escribe el servicio, dentro de su transacción — ADR-0007. */
+        const traslado = await registrarTraslado(datos, req.user?.id ?? null, contextoDe(req))
+        return reply.code(201).send(traslado)
+      } catch (err) {
+        return manejarError(err, req, reply, 'gastos', 'gastos:trasladar')
+      }
+    },
+  )
+
+  /** Anular un traslado entero. Una pata sola no se anula — ver `anularMovimiento`. */
+  app.post(
+    '/gastos/traslados/:trasladoId/anulacion',
+    { preHandler: [requireAuth, requirePermission('gastos', 'trasladar', { auditaLaRuta: true })] },
+    async (req, reply) => {
+      const { trasladoId } = req.params as { trasladoId: string }
+      const datos = validar(esquemaDeAnulacion, req.body, reply)
+      if (!datos) return
+
+      try {
+        /* La fila la escribe el servicio, dentro de su transacción — ADR-0007. */
+        return await anularTraslado(trasladoId, datos.motivo, contextoDe(req))
+      } catch (err) {
+        return manejarError(err, req, reply, 'gastos', 'gastos:trasladar', trasladoId)
+      }
+    },
+  )
+}
+
+/** La cuenta pedida está fuera de lo que este usuario puede tocar: ya se respondió 403. */
+const FUERA_DE_ALCANCE = Symbol('fuera de alcance')
+/** El usuario está restringido y no tiene ninguna cuenta: el listado sale vacío. */
+const NINGUNA = Symbol('ninguna cuenta')
+
+/**
+ * La cuenta con la que se va a leer o escribir, recortada por el alcance — D1.
+ *
+ * - Sin restricción devuelve la que se pidió (o `undefined`: todas).
+ * - Restringido y sin pedir ninguna, devuelve la única que puede ver: así el
+ *   listado se filtra en vez de filtrar después lo que ya se trajo.
+ * - Restringido y pidiendo otra, responde 403 con el formato del middleware y
+ *   deja la fila `denied` — el mismo rastro que un permiso que falta.
+ */
+async function cuentaPedida(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  pedida: string | undefined,
+  action: Action,
+): Promise<string | undefined | typeof FUERA_DE_ALCANCE | typeof NINGUNA> {
+  const alcance = await alcanceDeCuentas(req.user?.roles ?? [])
+
+  if (!alcance.restringido) return pedida
+
+  if (pedida === undefined) return alcance.cuentaId ?? NINGUNA
+
+  if (alcanzaA(alcance, pedida)) return pedida
+
+  await auditarSinBloquear(req, {
+    userId: req.user?.id ?? null,
+    rolEjercido: req.user?.roles ?? [],
+    action: `gastos:${action}`,
+    resource: 'gastos',
+    result: 'denied',
+    payload: { motivo: 'CUENTA_FUERA_DE_ALCANCE', cuentaId: pedida },
+  })
+
+  reply.code(403).send({ code: ERROR_AUTH.SIN_PERMISO, resource: 'gastos', action })
+  return FUERA_DE_ALCANCE
 }
 
 async function manejarError(

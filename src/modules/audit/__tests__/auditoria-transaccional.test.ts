@@ -63,8 +63,13 @@ const EMITE_EL_CAMBIO: Record<string, { transaccional: boolean; acciones: string
      */
     'gastos/libro.ts': {
       transaccional: true,
-      acciones: ['gastos:crear', 'gastos:anular'],
-      nota: 'el egreso, el ingreso y el saldo inicial comparten `gastos:crear` y se distinguen por `payload.operacion` —igual que `compras:crear` con el pago—; las cuatro filas llevan el saldo resultante, que es el número con el que se reconstruye un descuadre',
+      acciones: ['gastos:crear', 'gastos:registrar', 'gastos:anular'],
+      nota: 'el egreso (y el pago de compra) va bajo `gastos:crear`; el ingreso y el saldo inicial, bajo `gastos:registrar` desde el tramo 2, y se distinguen por `payload.operacion`; todas las filas llevan el saldo resultante, que es el número con el que se reconstruye un descuadre',
+    },
+    'gastos/traslados.ts': {
+      transaccional: true,
+      acciones: ['gastos:trasladar'],
+      nota: 'UNA fila por traslado y una por su anulación, no una por pata, en la transacción que escribe o anula las dos; lleva las dos cuentas, el monto, la fecha y los dos saldos resultantes',
     },
     'gastos/cuentas.ts': {
       transaccional: true,

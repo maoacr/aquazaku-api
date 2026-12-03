@@ -32,6 +32,7 @@ export type Resource =
   | 'compras'
   | 'gastos'
   | 'cuentas'
+  | 'arqueos'
   | 'rutas'
   | 'productos'
   | 'usuarios'
@@ -70,6 +71,10 @@ export type Action =
   | 'operativos'
   | 'financieros'
   | 'descargar_pdf'
+  /** Mover plata de una cuenta a otra, y anular ese traslado entero — M17. */
+  | 'trasladar'
+  /** Dar el visto bueno a un faltante de arqueo antes de que ajuste el libro — M17. */
+  | 'aprobar'
   /**
    * Sacar una fila de la lista de seguimientos a mano — RN-CLI-18.
    *
@@ -187,26 +192,41 @@ export const PERMISSION_MATRIX: Record<Role, readonly PermissionRule[]> = {
     /*
      * ── M17 · Gastos y tesorería ───────────────────────────────────────────
      *
-     * Solo `admin`, y es una decisión, no un olvido. Un movimiento de dinero no
-     * tiene contraparte física que lo delate: un insumo mal cargado se ve en el
-     * conteo del estante, un gasto mal cargado solo se ve conciliando. Mientras
-     * el único control sea la bitácora, quien puede mover plata es quien ya
-     * responde por ella.
+     * El tramo 1 lo dejó solo en `admin`. El tramo 2 lo parte, porque el
+     * negocio dijo que «los tres son verdad»: el `admin` opera todo, el
+     * `contador` mira sin tocar y el `pos` paga los gastos chicos de su caja.
      *
-     * `crear` cubre el libro entero —egreso, ingreso y saldo inicial— y la
-     * bitácora los distingue por `operacion`, igual que `compras:crear` separa
-     * la compra de su pago. Si mañana un ingreso necesita otro permiso, ahí se
-     * parte el recurso.
+     * Por eso el permiso que antes cubría el libro entero se separó en tres,
+     * según QUIÉN puede hacer cada cosa y no según cómo se escribe:
+     *
+     *   · `crear`     — solo el egreso (el gasto). Lo tienen `admin` y `pos`.
+     *   · `registrar` — ingreso y saldo inicial. Solo `admin`: plata que ENTRA
+     *     es plata que alguien declara que existe, y eso lo firma quien responde
+     *     por toda la plata.
+     *   · `trasladar` — mover entre cuentas y anular ese traslado. Solo `admin`.
+     *   · `anular`    — sigue solo en `admin`.
+     *
+     * Que el `pos` opere SOLO la caja menor no está acá: es constraint de
+     * servicio (`gastos/alcance.ts`), igual que el «con motivo» de otros
+     * módulos. La matriz contesta ¿puede registrar un gasto?; el servicio
+     * contesta ¿en ESA cuenta?.
      */
     { resource: 'gastos', action: 'ver', scope: 'todo' },
     { resource: 'gastos', action: 'crear', scope: 'todo' },
+    { resource: 'gastos', action: 'registrar', scope: 'todo' },
     { resource: 'gastos', action: 'anular', scope: 'todo' },
+    { resource: 'gastos', action: 'trasladar', scope: 'todo' },
 
     /* Las cuentas son configuración del negocio, no una operación del día. */
     { resource: 'cuentas', action: 'ver', scope: 'todo' },
     { resource: 'cuentas', action: 'crear', scope: 'todo' },
     { resource: 'cuentas', action: 'editar', scope: 'todo' },
     { resource: 'cuentas', action: 'desactivar', scope: 'todo' },
+
+    /* Contar la caja y, si falta plata, aprobar el ajuste antes de que toque el libro. */
+    { resource: 'arqueos', action: 'ver', scope: 'todo' },
+    { resource: 'arqueos', action: 'crear', scope: 'todo' },
+    { resource: 'arqueos', action: 'aprobar', scope: 'todo' },
 
     { resource: 'rutas', action: 'ver', scope: 'todo' },
     { resource: 'rutas', action: 'abrir', scope: 'todo' },
@@ -324,6 +344,18 @@ export const PERMISSION_MATRIX: Record<Role, readonly PermissionRule[]> = {
     // "solo si compra=pendiente y proveedor=activo" es constraint de servicio.
     { resource: 'compras', action: 'recibir', scope: 'todo' },
 
+    /*
+     * M17 — gastos chicos y el arqueo de SU caja, sin tope de monto (S5).
+     * `todo` porque la matriz no tiene un alcance «por cuenta»: que solo vea y
+     * opere la caja menor activa lo impone `gastos/alcance.ts`, y pedir otra
+     * cuenta es 403 auditado igual que un permiso que falta.
+     */
+    { resource: 'gastos', action: 'ver', scope: 'todo' },
+    { resource: 'gastos', action: 'crear', scope: 'todo' },
+    { resource: 'cuentas', action: 'ver', scope: 'todo' },
+    { resource: 'arqueos', action: 'ver', scope: 'todo' },
+    { resource: 'arqueos', action: 'crear', scope: 'todo' },
+
     { resource: 'rutas', action: 'ver', scope: 'todo' },
     { resource: 'productos', action: 'ver', scope: 'todo' },
 
@@ -346,6 +378,10 @@ export const PERMISSION_MATRIX: Record<Role, readonly PermissionRule[]> = {
     { resource: 'produccion', action: 'ver', scope: 'todo', readonly: true },
     // OJO: `tanques:ver` NO está. El doc de dominio marca ❌ para contador.
     { resource: 'proveedores', action: 'ver', scope: 'todo', readonly: true },
+    // M17 — cuentas, libro y arqueos de todas las cuentas; no registra nada.
+    { resource: 'gastos', action: 'ver', scope: 'todo', readonly: true },
+    { resource: 'cuentas', action: 'ver', scope: 'todo', readonly: true },
+    { resource: 'arqueos', action: 'ver', scope: 'todo', readonly: true },
     { resource: 'rutas', action: 'ver', scope: 'todo', readonly: true },
     { resource: 'productos', action: 'ver', scope: 'todo', readonly: true },
     { resource: 'auditoria', action: 'ver', scope: 'todo', readonly: true },

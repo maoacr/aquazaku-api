@@ -83,6 +83,19 @@ export const esquemaDeSaldoInicial = z.object({
   concepto,
 })
 
+/*
+ * Que origen y destino sean distintos, que existan y estén activas y que el
+ * origen tenga saldo lo decide el servicio: son reglas del negocio, con su
+ * código de error, no forma del pedido.
+ */
+export const esquemaDeTraslado = z.object({
+  cuentaOrigenId: z.string().uuid(),
+  cuentaDestinoId: z.string().uuid(),
+  monto: dinero,
+  ocurridoEl: fecha,
+  concepto,
+})
+
 export const esquemaDeCuentaBancaria = z.object({
   nombre: z.string().trim().min(1, 'una cuenta sin nombre no se puede elegir en un desplegable'),
   banco: z.string().trim().min(1, 'de qué banco es la cuenta'),

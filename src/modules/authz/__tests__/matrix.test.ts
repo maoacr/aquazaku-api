@@ -31,15 +31,20 @@ const ESPERADO: Record<Role, string[]> = {
     'ventas:gestionar_cuentas_pendientes:todo',
     'cobros:ver:todo',
     'cobros:registrar:todo',
-    // M17 — solo `admin`: un movimiento de dinero no tiene contraparte física
-    // que lo delate, así que quien puede mover plata es quien ya responde por ella.
+    // M17 — `admin` opera todo el dinero. `crear` es solo el egreso;
+    // `registrar` es ingreso y saldo inicial; `trasladar` mueve entre cuentas.
     'gastos:ver:todo',
     'gastos:crear:todo',
+    'gastos:registrar:todo',
     'gastos:anular:todo',
+    'gastos:trasladar:todo',
     'cuentas:ver:todo',
     'cuentas:crear:todo',
     'cuentas:editar:todo',
     'cuentas:desactivar:todo',
+    'arqueos:ver:todo',
+    'arqueos:crear:todo',
+    'arqueos:aprobar:todo',
     'clientes:ver:todo',
     'clientes:crear:todo',
     'clientes:verificar_documento:todo',
@@ -146,6 +151,13 @@ const ESPERADO: Record<Role, string[]> = {
     'proveedores:ver:todo',
     'compras:crear:todo',
     'compras:recibir:todo',
+    // M17 — gastos chicos y arqueo de SU caja. Que sea solo la caja menor es
+    // constraint de servicio (`gastos/alcance.ts`), no alcance de la matriz.
+    'gastos:ver:todo',
+    'gastos:crear:todo',
+    'cuentas:ver:todo',
+    'arqueos:ver:todo',
+    'arqueos:crear:todo',
     'rutas:ver:todo',
     'productos:ver:todo',
     'reportes:operativos:prep',
@@ -161,6 +173,10 @@ const ESPERADO: Record<Role, string[]> = {
     'bases:ver:todo',
     'produccion:ver:todo',
     'proveedores:ver:todo',
+    // M17 — ve cuentas, libro y arqueos; no registra nada.
+    'gastos:ver:todo',
+    'cuentas:ver:todo',
+    'arqueos:ver:todo',
     'rutas:ver:todo',
     'productos:ver:todo',
     'auditoria:ver:todo',
@@ -346,6 +362,36 @@ describe('PERMISSION_MATRIX — reglas de negocio que no se pueden romper', () =
 
   it('el seller no toca configuración de ninguna forma', () => {
     expect(PERMISSION_MATRIX.seller.filter((r) => r.resource === 'configuracion')).toHaveLength(0)
+  })
+
+  /*
+   * M17 — mover plata entre cuentas, registrar ingresos y anular son de quien
+   * responde por toda la plata. El `pos` registra gastos; nada más.
+   */
+  it('solo admin traslada, registra ingresos, anula movimientos y aprueba arqueos', () => {
+    for (const [resource, action] of [
+      ['gastos', 'trasladar'],
+      ['gastos', 'registrar'],
+      ['gastos', 'anular'],
+      ['arqueos', 'aprobar'],
+      ['cuentas', 'crear'],
+      ['cuentas', 'editar'],
+      ['cuentas', 'desactivar'],
+    ] as const) {
+      for (const role of ROLES) {
+        const puede = PERMISSION_MATRIX[role].some(
+          (r) => r.resource === resource && r.action === action,
+        )
+        expect(puede, `${role} y ${resource}:${action}`).toBe(role === 'admin')
+      }
+    }
+  })
+
+  it('el seller no toca nada de M17', () => {
+    const deM17 = PERMISSION_MATRIX.seller.filter((r) =>
+      ['gastos', 'cuentas', 'arqueos'].includes(r.resource),
+    )
+    expect(deM17).toHaveLength(0)
   })
 
   it('solo admin y contador acceden a reportes financieros', () => {

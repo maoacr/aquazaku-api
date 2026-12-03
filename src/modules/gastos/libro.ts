@@ -28,8 +28,14 @@ import { bloquearCuenta, saldoDe } from './cuentas'
  * solo el egreso lleva proveedor y factura.
  */
 
-/** Los tipos que el tramo 1 sabe escribir. Traslados y arqueos son el tramo 2. */
+/**
+ * Los tipos que estas tres puertas escriben. Los traslados tienen su propio
+ * servicio (`traslados.ts`) porque son dos filas, no una.
+ */
 type TipoEscribible = 'egreso' | 'ingreso' | 'saldo_inicial'
+
+/** Los tipos por los que se puede filtrar el libro. */
+export type TipoDelLibro = TipoEscribible | 'traslado_salida' | 'traslado_entrada'
 
 export interface DatosDeEgreso {
   cuentaId: string
@@ -195,7 +201,11 @@ export async function registrarIngreso(
       registradoPor,
     )
 
-    await auditar(tx, contexto, 'gastos:crear', movimiento, {
+    /*
+     * `gastos:registrar` y no `gastos:crear`: desde el tramo 2 son permisos
+     * distintos (D1), y la fila dice el permiso que se ejerció.
+     */
+    await auditar(tx, contexto, 'gastos:registrar', movimiento, {
       operacion: 'ingreso',
       tipoDeIngreso: movimiento.tipoDeIngreso,
       cuenta: cuenta.nombre,
@@ -262,7 +272,7 @@ export async function registrarSaldoInicial(
       registradoPor,
     )
 
-    await auditar(tx, contexto, 'gastos:crear', movimiento, {
+    await auditar(tx, contexto, 'gastos:registrar', movimiento, {
       operacion: 'saldo_inicial',
       cuenta: cuenta.nombre,
       saldoResultante: aMonto(await saldoDe(datos.cuentaId, tx)),
@@ -320,13 +330,16 @@ export async function anularMovimiento(
     if (movimiento.tipo === 'traslado_salida' || movimiento.tipo === 'traslado_entrada') {
       /*
        * Anular una sola pata rompería la única cosa que hace correcto un
-       * traslado: que las dos sumen cero. Cuando exista la ruta de traslados, va
-       * a anular las dos juntas; hasta entonces, no hay cómo producirlos.
+       * traslado: que las dos sumen cero. Se anula entero, por su propia ruta
+       * (`anularTraslado`), que revierte las dos en una transacción.
+       *
+       * 409 y no 422: el pedido está bien formado y el motivo alcanza; lo que
+       * choca es el ESTADO de la fila, que pertenece a otra cosa.
        */
       throw new ErrorDeNegocio(
         'TRASLADO_NO_SE_ANULA_A_MEDIAS',
-        422,
-        'un traslado se anula completo, por las dos cuentas a la vez: anular una sola pata haría aparecer o desaparecer plata',
+        409,
+        `ese movimiento es una pata de un traslado, y un traslado se anula completo, por las dos cuentas a la vez: anular una sola pata haría aparecer o desaparecer plata. Anule el traslado entero en POST /gastos/traslados/${movimiento.trasladoId}/anulacion`,
       )
     }
 
@@ -440,7 +453,7 @@ export interface FiltrosDelLibro {
   cuentaId?: string
   desde?: string
   hasta?: string
-  tipo?: TipoEscribible
+  tipo?: TipoDelLibro
   /** Los anulados quedan fuera salvo que se los pida: no mueven plata. */
   incluirAnulados?: boolean
 }
@@ -461,6 +474,10 @@ export interface FilaDelLibro {
   /** El id de la compra que paga, si es el pago de una compra — RN-GAS-11. */
   compraRelacionada: string | null
   numeroDeFactura: string | null
+  /** Agrupa las dos patas de un traslado. `null` si no es un traslado. */
+  trasladoId: string | null
+  /** La cuenta del otro lado del traslado. `null` si no es un traslado. */
+  cuentaContraparteId: string | null
   anulado: boolean
   motivoAnulacion: string | null
   createdAt: Date
@@ -515,6 +532,8 @@ export async function listarMovimientos(filtros: FiltrosDelLibro = {}): Promise<
     beneficiario: f.m.beneficiario,
     compraRelacionada: f.m.compraRelacionada,
     numeroDeFactura: f.m.numeroDeFactura,
+    trasladoId: f.m.trasladoId,
+    cuentaContraparteId: f.m.cuentaContraparteId,
     anulado: f.m.anulado,
     motivoAnulacion: f.m.motivoAnulacion,
     createdAt: f.m.createdAt,
@@ -533,8 +552,15 @@ export interface GastoPorTipo {
  *
  * Los anulados no entran: nunca movieron plata. Y solo los egresos, porque la
  * pregunta es «en qué se gastó», no «qué pasó» — para eso está el libro.
+ *
+ * `cuentaId` acota a una cuenta: es lo que deja al `pos` ver en qué se fue la
+ * plata de SU caja sin ver la de las demás (D1).
  */
-export async function gastosPorTipo(desde: string, hasta: string): Promise<GastoPorTipo[]> {
+export async function gastosPorTipo(
+  desde: string,
+  hasta: string,
+  cuentaId?: string,
+): Promise<GastoPorTipo[]> {
   const filas = await db
     .select({
       tipoDeEgreso: movimientosDeDinero.tipoDeEgreso,
@@ -550,6 +576,7 @@ export async function gastosPorTipo(desde: string, hasta: string): Promise<Gasto
         eq(movimientosDeDinero.anulado, false),
         gte(movimientosDeDinero.ocurridoEl, desde),
         lte(movimientosDeDinero.ocurridoEl, hasta),
+        cuentaId ? eq(movimientosDeDinero.cuentaId, cuentaId) : undefined,
       ),
     )
     .groupBy(movimientosDeDinero.tipoDeEgreso)
@@ -563,10 +590,10 @@ export async function gastosPorTipo(desde: string, hasta: string): Promise<Gasto
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Lo que las tres puertas comparten
+// Lo que las tres puertas comparten — y los traslados (`traslados.ts`)
 // ─────────────────────────────────────────────────────────────────────────────
 
-function montoValido(monto: string): number {
+export function montoValido(monto: string): number {
   const centavos = aCentavos(monto)
 
   if (centavos <= 0) {
@@ -588,7 +615,7 @@ function montoValido(monto: string): number {
  * contra la fecha del servidor rechazaría un gasto de hoy por «futuro». Es el
  * mismo bug que `lib/dia.ts` documenta para los reportes.
  */
-function fechaNoFutura(ocurridoEl: string): void {
+export function fechaNoFutura(ocurridoEl: string): void {
   const hoy = hoyEnLaPlanta()
 
   if (ocurridoEl > hoy) {
@@ -635,7 +662,7 @@ async function escribir(
 async function auditar(
   tx: Ejecutor,
   contexto: ContextoDeAuditoria,
-  action: 'gastos:crear' | 'gastos:anular',
+  action: 'gastos:crear' | 'gastos:registrar' | 'gastos:anular',
   movimiento: MovimientoDeDinero,
   extra: Record<string, unknown>,
 ): Promise<void> {
