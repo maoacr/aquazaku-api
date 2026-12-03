@@ -2607,3 +2607,81 @@ export const movimientosDeDinero = pgTable(
 
 export type CuentaDeDinero = typeof cuentasDeDinero.$inferSelect
 export type MovimientoDeDinero = typeof movimientosDeDinero.$inferSelect
+
+/**
+ * En qué quedó un arqueo — M17, tramo 2 (D4).
+ *
+ * `cuadrado` nace y muere así. `pendiente` espera al `admin`, y pasa UNA vez a
+ * `aprobado` (con su ajuste en el libro) o a `rechazado` (sin ajuste).
+ */
+export const estadoDeArqueoEnum = pgEnum('estado_de_arqueo', [
+  'cuadrado',
+  'pendiente',
+  'aprobado',
+  'rechazado',
+])
+
+/**
+ * Un conteo de la plata física de una caja — M17, tramo 2 (RN-GAS-15 a 17).
+ *
+ * `saldo_del_libro` es una FOTO al registrar el conteo, no una referencia: el
+ * libro sigue moviéndose, y la diferencia de ese día tiene que seguir
+ * explicándose. El libro no se toca al contar; lo ajusta la aprobación, que
+ * escribe un `sobrante_de_arqueo` o `faltante_de_arqueo` y lo deja en
+ * `movimiento_id`.
+ *
+ * Un trigger deja cambiar solo las columnas de resolución, y solo desde
+ * `pendiente`; el rol de la app no tiene DELETE (migración 0033).
+ */
+export const arqueos = pgTable(
+  'arqueos',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    cuentaId: uuid('cuenta_id')
+      .notNull()
+      .references(() => cuentasDeDinero.id, { onDelete: 'restrict' }),
+    contado: numeric('contado', { precision: 12, scale: 2 }).notNull(),
+    saldoDelLibro: numeric('saldo_del_libro', { precision: 12, scale: 2 }).notNull(),
+    /** contado − libro. Positivo = sobrante, negativo = faltante. */
+    diferencia: numeric('diferencia', { precision: 12, scale: 2 }).notNull(),
+    estado: estadoDeArqueoEnum('estado').notNull(),
+    /** Obligatorio si hay diferencia. */
+    motivo: text('motivo'),
+    contadoPor: uuid('contado_por').references(() => users.id, { onDelete: 'set null' }),
+    ocurridoEl: date('ocurrido_el').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+
+    /* ── La resolución: lo único que cambia, y una sola vez ── */
+    resueltoPor: uuid('resuelto_por').references(() => users.id, { onDelete: 'set null' }),
+    resueltoEl: tstz('resuelto_el'),
+    notaDeResolucion: text('nota_de_resolucion'),
+    movimientoId: uuid('movimiento_id')
+      .unique()
+      .references(() => movimientosDeDinero.id, { onDelete: 'restrict' }),
+  },
+  (t) => [
+    check('arqueos_contado_no_negativo', sql`${t.contado} >= 0`),
+    check('arqueos_diferencia_es_la_resta', sql`${t.diferencia} = ${t.contado} - ${t.saldoDelLibro}`),
+    check('arqueos_cuadrado_sin_diferencia', sql`(${t.estado} = 'cuadrado') = (${t.diferencia} = 0)`),
+    check(
+      'arqueos_diferencia_con_motivo',
+      sql`${t.diferencia} = 0 OR (${t.motivo} IS NOT NULL AND length(btrim(${t.motivo})) > 0)`,
+    ),
+    check(
+      'arqueos_resolucion_con_fecha',
+      sql`(${t.estado} IN ('aprobado', 'rechazado')) = (${t.resueltoEl} IS NOT NULL)`,
+    ),
+    check('arqueos_aprobado_con_ajuste', sql`(${t.estado} = 'aprobado') = (${t.movimientoId} IS NOT NULL)`),
+    check(
+      'arqueos_rechazo_con_nota',
+      sql`${t.estado} <> 'rechazado' OR (${t.notaDeResolucion} IS NOT NULL AND length(btrim(${t.notaDeResolucion})) > 0)`,
+    ),
+    /* A lo sumo un arqueo esperando al admin por caja. */
+    uniqueIndex('arqueos_un_pendiente_por_cuenta')
+      .on(t.cuentaId)
+      .where(sql`${t.estado} = 'pendiente'`),
+    index('arqueos_por_cuenta_idx').on(t.cuentaId, t.createdAt),
+  ],
+)
+
+export type Arqueo = typeof arqueos.$inferSelect

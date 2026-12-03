@@ -71,6 +71,11 @@ const EMITE_EL_CAMBIO: Record<string, { transaccional: boolean; acciones: string
       acciones: ['gastos:trasladar'],
       nota: 'UNA fila por traslado y una por su anulación, no una por pata, en la transacción que escribe o anula las dos; lleva las dos cuentas, el monto, la fecha y los dos saldos resultantes',
     },
+    'gastos/arqueos.ts': {
+      transaccional: true,
+      acciones: ['arqueos:crear', 'arqueos:aprobar'],
+      nota: 'registrar el conteo emite con lo contado, la foto del libro y la diferencia; aprobar y rechazar comparten `arqueos:aprobar` y los separa `operacion`. La aprobación escribe el ajuste del libro, el cambio de estado y la fila en UNA transacción, con el saldo resultante',
+    },
     'gastos/cuentas.ts': {
       transaccional: true,
       acciones: ['cuentas:crear', 'cuentas:editar', 'cuentas:desactivar'],

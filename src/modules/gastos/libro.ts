@@ -2,6 +2,7 @@ import { and, desc, eq, gte, lte, sql } from 'drizzle-orm'
 import { type Ejecutor, db, enTransaccion } from '@/db/client'
 import {
   type MovimientoDeDinero,
+  arqueos,
   cuentasDeDinero,
   movimientosDeDinero,
   proveedores,
@@ -35,7 +36,12 @@ import { bloquearCuenta, saldoDe } from './cuentas'
 type TipoEscribible = 'egreso' | 'ingreso' | 'saldo_inicial'
 
 /** Los tipos por los que se puede filtrar el libro. */
-export type TipoDelLibro = TipoEscribible | 'traslado_salida' | 'traslado_entrada'
+export type TipoDelLibro =
+  | TipoEscribible
+  | 'traslado_salida'
+  | 'traslado_entrada'
+  | 'sobrante_de_arqueo'
+  | 'faltante_de_arqueo'
 
 export interface DatosDeEgreso {
   cuentaId: string
@@ -340,6 +346,25 @@ export async function anularMovimiento(
         'TRASLADO_NO_SE_ANULA_A_MEDIAS',
         409,
         `ese movimiento es una pata de un traslado, y un traslado se anula completo, por las dos cuentas a la vez: anular una sola pata haría aparecer o desaparecer plata. Anule el traslado entero en POST /gastos/traslados/${movimiento.trasladoId}/anulacion`,
+      )
+    }
+
+    if (movimiento.tipo === 'sobrante_de_arqueo' || movimiento.tipo === 'faltante_de_arqueo') {
+      /*
+       * El ajuste es la mitad de un hecho: el arqueo aprobado dice que el libro
+       * pasa a coincidir con lo contado. Anularlo suelto dejaría el arqueo
+       * «aprobado» con un libro que ya no lo refleja — la misma razón por la
+       * que una pata de traslado no se anula sola.
+       */
+      const [arqueo] = await tx
+        .select({ id: arqueos.id })
+        .from(arqueos)
+        .where(eq(arqueos.movimientoId, movimiento.id))
+
+      throw new ErrorDeNegocio(
+        'AJUSTE_DE_ARQUEO_NO_SE_ANULA',
+        409,
+        `ese movimiento es el ajuste del arqueo ${arqueo?.id ?? '(desconocido)'}: el arqueo aprobado dice que el libro coincide con lo contado, y anular el ajuste suelto lo contradiría. Si la caja volvió a descuadrar, registre un arqueo nuevo`,
       )
     }
 

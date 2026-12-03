@@ -6,6 +6,7 @@ import { auditarSinBloquear } from '@/modules/auth/routes'
 import type { Action } from '@/modules/authz/matrix'
 import { ERROR_AUTH, requireAuth, requirePermission } from '@/modules/authz/middleware'
 import { alcanceDeCuentas, alcanzaA } from './alcance'
+import { aprobarArqueo, listarArqueos, rechazarArqueo, registrarArqueo } from './arqueos'
 import { cambiarEstadoDeCuenta, crearCuentaBancaria, cuentasConSaldo } from './cuentas'
 import {
   type TipoDelLibro,
@@ -18,11 +19,15 @@ import {
 } from './libro'
 import { anularTraslado, registrarTraslado } from './traslados'
 import {
+  ESTADOS_DE_ARQUEO,
   esquemaDeAnulacion,
+  esquemaDeAprobacionDeArqueo,
+  esquemaDeArqueo,
   esquemaDeCuentaBancaria,
   esquemaDeEgreso,
   esquemaDeEstadoDeCuenta,
   esquemaDeIngreso,
+  esquemaDeRechazoDeArqueo,
   esquemaDeSaldoInicial,
   esquemaDeTraslado,
 } from './validation'
@@ -291,6 +296,88 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
       }
     },
   )
+
+  // ── Arqueo de cajas — S3, D4 ──────────────────────────────────────────────
+
+  /**
+   * Los arqueos, con quién contó y quién resolvió. El `pos` ve solo los de la
+   * caja menor, igual que el libro (D1).
+   */
+  app.get(
+    '/arqueos',
+    { preHandler: [requireAuth, requirePermission('arqueos', 'ver')] },
+    async (req, reply) => {
+      const q = req.query as { cuentaId?: string; estado?: string }
+
+      const cuentaId = await cuentaPedida(req, reply, q.cuentaId, 'ver', 'arqueos')
+      if (cuentaId === FUERA_DE_ALCANCE) return reply
+      if (cuentaId === NINGUNA) return []
+
+      const estado = (ESTADOS_DE_ARQUEO as readonly string[]).includes(q.estado ?? '')
+        ? (q.estado as (typeof ESTADOS_DE_ARQUEO)[number])
+        : undefined
+
+      return listarArqueos({ cuentaId, estado })
+    },
+  )
+
+  /** Contar la caja. Con diferencia queda pendiente; el libro no se toca. */
+  app.post(
+    '/arqueos',
+    { preHandler: [requireAuth, requirePermission('arqueos', 'crear', { auditaLaRuta: true })] },
+    async (req, reply) => {
+      const datos = validar(esquemaDeArqueo, req.body, reply)
+      if (!datos) return
+
+      if ((await cuentaPedida(req, reply, datos.cuentaId, 'crear', 'arqueos')) === FUERA_DE_ALCANCE) {
+        return reply
+      }
+
+      try {
+        /* La fila la escribe el servicio, dentro de su transacción — ADR-0007. */
+        const arqueo = await registrarArqueo(datos, req.user?.id ?? null, contextoDe(req))
+        return reply.code(201).send(arqueo)
+      } catch (err) {
+        return manejarError(err, req, reply, 'arqueos', 'arqueos:crear')
+      }
+    },
+  )
+
+  /** Aprobar la diferencia: escribe el sobrante o el faltante en el libro. */
+  app.post(
+    '/arqueos/:id/aprobacion',
+    { preHandler: [requireAuth, requirePermission('arqueos', 'aprobar', { auditaLaRuta: true })] },
+    async (req, reply) => {
+      const { id } = req.params as { id: string }
+      const datos = validar(esquemaDeAprobacionDeArqueo, req.body ?? {}, reply)
+      if (!datos) return
+
+      try {
+        /* La fila la escribe el servicio, dentro de su transacción — ADR-0007. */
+        return await aprobarArqueo(id, datos.nota, req.user?.id ?? null, contextoDe(req))
+      } catch (err) {
+        return manejarError(err, req, reply, 'arqueos', 'arqueos:aprobar', id)
+      }
+    },
+  )
+
+  /** Rechazar la diferencia: el libro queda como estaba. */
+  app.post(
+    '/arqueos/:id/rechazo',
+    { preHandler: [requireAuth, requirePermission('arqueos', 'aprobar', { auditaLaRuta: true })] },
+    async (req, reply) => {
+      const { id } = req.params as { id: string }
+      const datos = validar(esquemaDeRechazoDeArqueo, req.body, reply)
+      if (!datos) return
+
+      try {
+        /* La fila la escribe el servicio, dentro de su transacción — ADR-0007. */
+        return await rechazarArqueo(id, datos.nota, req.user?.id ?? null, contextoDe(req))
+      } catch (err) {
+        return manejarError(err, req, reply, 'arqueos', 'arqueos:aprobar', id)
+      }
+    },
+  )
 }
 
 /** La cuenta pedida está fuera de lo que este usuario puede tocar: ya se respondió 403. */
@@ -312,6 +399,7 @@ async function cuentaPedida(
   reply: FastifyReply,
   pedida: string | undefined,
   action: Action,
+  resource: 'gastos' | 'arqueos' = 'gastos',
 ): Promise<string | undefined | typeof FUERA_DE_ALCANCE | typeof NINGUNA> {
   const alcance = await alcanceDeCuentas(req.user?.roles ?? [])
 
@@ -324,13 +412,13 @@ async function cuentaPedida(
   await auditarSinBloquear(req, {
     userId: req.user?.id ?? null,
     rolEjercido: req.user?.roles ?? [],
-    action: `gastos:${action}`,
-    resource: 'gastos',
+    action: `${resource}:${action}`,
+    resource,
     result: 'denied',
     payload: { motivo: 'CUENTA_FUERA_DE_ALCANCE', cuentaId: pedida },
   })
 
-  reply.code(403).send({ code: ERROR_AUTH.SIN_PERMISO, resource: 'gastos', action })
+  reply.code(403).send({ code: ERROR_AUTH.SIN_PERMISO, resource, action })
   return FUERA_DE_ALCANCE
 }
 
@@ -338,7 +426,7 @@ async function manejarError(
   err: unknown,
   req: FastifyRequest,
   reply: FastifyReply,
-  resource: 'gastos' | 'cuentas',
+  resource: 'gastos' | 'cuentas' | 'arqueos',
   action: string,
   resourceId = '(nuevo)',
 ): Promise<FastifyReply> {
