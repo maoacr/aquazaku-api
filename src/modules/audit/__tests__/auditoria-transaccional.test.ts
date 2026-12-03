@@ -76,6 +76,11 @@ const EMITE_EL_CAMBIO: Record<string, { transaccional: boolean; acciones: string
       acciones: ['arqueos:crear', 'arqueos:aprobar'],
       nota: 'registrar el conteo emite con lo contado, la foto del libro y la diferencia; aprobar y rechazar comparten `arqueos:aprobar` y los separa `operacion`. La aprobación escribe el ajuste del libro, el cambio de estado y la fila en UNA transacción, con el saldo resultante',
     },
+    'gastos/comprobantes.ts': {
+      transaccional: true,
+      acciones: ['gastos:crear'],
+      nota: 'adjuntar el comprobante va bajo el permiso del egreso (D5) y lo separa `operacion: comprobante`; la fila lleva el nombre, el tipo, el tamaño y el SHA-256 —nunca los bytes— y va en la transacción del INSERT',
+    },
     'gastos/cuentas.ts': {
       transaccional: true,
       acciones: ['cuentas:crear', 'cuentas:editar', 'cuentas:desactivar'],

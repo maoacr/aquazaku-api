@@ -3,6 +3,7 @@ import { type Ejecutor, db, enTransaccion } from '@/db/client'
 import {
   type MovimientoDeDinero,
   arqueos,
+  comprobantes,
   cuentasDeDinero,
   movimientosDeDinero,
   proveedores,
@@ -72,7 +73,54 @@ export interface DatosDeEgreso {
   /** A quién se le pagó cuando no es un proveedor del sistema. */
   beneficiario?: string
   numeroDeFactura?: string
+  /**
+   * Registrar aunque el número de factura ya esté en otro egreso sin anular —
+   * RN-GAS-20. Sin esto, la repetida vuelve con 409 y sus coincidencias.
+   */
+  confirmarFacturaRepetida?: boolean
 }
+
+/** Un egreso sin anular que ya usa el mismo número de factura. */
+export interface CoincidenciaDeFactura {
+  id: string
+  /** Para recortar por alcance en la ruta (D1); no viaja en la respuesta. */
+  cuentaId: string
+  ocurridoEl: string
+  monto: string
+  cuenta: string
+  tipoDeEgreso: string | null
+}
+
+/**
+ * La factura ya se registró en otro egreso — avisar, no bloquear (A3).
+ *
+ * Lleva las coincidencias completas; la ruta las recorta a lo que el usuario
+ * puede ver antes de responder, porque el servicio no sabe quién pregunta.
+ */
+export class FacturaRepetida extends ErrorDeNegocio {
+  constructor(readonly coincidencias: CoincidenciaDeFactura[]) {
+    super(
+      'FACTURA_REPETIDA',
+      409,
+      'ese número de factura ya está registrado en otro gasto sin anular: revise que no se esté pagando dos veces. Si es un pago distinto de la misma factura, confírmelo y se registra',
+    )
+  }
+}
+
+/**
+ * El número de factura como se compara: sin espacios y en mayúsculas, para que
+ * « fe 12 » y «FE12» sean la misma. Lo guardado no se toca — se compara así.
+ */
+export function normalizarFactura(numero: string): string {
+  return numero.replace(/\s+/g, '').toUpperCase()
+}
+
+/**
+ * La misma expresión que el índice `movimientos_dinero_por_factura_idx` (0034).
+ * `'\\s'` con la barra doble: el template de `sql` usa el texto ya procesado,
+ * y con una sola barra a Postgres le llegaría `'s'` — que borra las eses.
+ */
+const facturaNormalizadaSql = sql`upper(regexp_replace(${movimientosDeDinero.numeroDeFactura}, '\\s', '', 'g'))`
 
 export interface DatosDeIngreso {
   cuentaId: string
@@ -153,6 +201,12 @@ export async function registrarEgreso(
       )
     }
 
+    const coincidencias = await facturaYaRegistrada(tx, datos.numeroDeFactura)
+
+    if (coincidencias.length > 0 && datos.confirmarFacturaRepetida !== true) {
+      throw new FacturaRepetida(coincidencias)
+    }
+
     const movimiento = await escribir(
       tx,
       {
@@ -175,10 +229,63 @@ export async function registrarEgreso(
       cuenta: cuenta.nombre,
       /* El saldo que queda va en la fila: es lo que se concilia después. */
       saldoResultante: aMonto(saldo - centavos),
+      /*
+       * Solo cuando hubo de verdad una repetida: la marca dice que alguien vio el
+       * aviso y registró igual, y contra qué egresos — RN-GAS-20.
+       */
+      ...(coincidencias.length > 0
+        ? {
+            numeroDeFactura: movimiento.numeroDeFactura,
+            facturaRepetidaConfirmada: true,
+            coincidencias: coincidencias.map((c) => c.id),
+          }
+        : {}),
     })
 
     return movimiento
   })
+}
+
+/**
+ * Los egresos sin anular que ya usan este número de factura — RN-GAS-20.
+ *
+ * Corre con la transacción del egreso y bajo un candado por número: dos
+ * egresos con la misma factura en cuentas distintas no comparten el candado de
+ * la cuenta, y sin esto los dos pasarían la consulta sin verse.
+ */
+async function facturaYaRegistrada(
+  tx: Ejecutor,
+  numeroDeFactura: string | undefined,
+): Promise<CoincidenciaDeFactura[]> {
+  const normalizada = numeroDeFactura ? normalizarFactura(numeroDeFactura) : ''
+  if (normalizada.length === 0) return []
+
+  /* La forma de dos claves vive en otro espacio que el candado de una sola de
+   * `retornables/botellones.ts`: no se pueden pisar. 17 = M17. */
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(17, hashtext(${normalizada}))`)
+
+  const filas = await tx
+    .select({
+      id: movimientosDeDinero.id,
+      cuentaId: movimientosDeDinero.cuentaId,
+      ocurridoEl: movimientosDeDinero.ocurridoEl,
+      monto: movimientosDeDinero.monto,
+      cuenta: cuentasDeDinero.nombre,
+      tipoDeEgreso: movimientosDeDinero.tipoDeEgreso,
+    })
+    .from(movimientosDeDinero)
+    .innerJoin(cuentasDeDinero, eq(cuentasDeDinero.id, movimientosDeDinero.cuentaId))
+    .where(
+      and(
+        eq(movimientosDeDinero.tipo, 'egreso'),
+        eq(movimientosDeDinero.anulado, false),
+        sql`${movimientosDeDinero.numeroDeFactura} IS NOT NULL`,
+        sql`${facturaNormalizadaSql} = ${normalizada}`,
+      ),
+    )
+    .orderBy(desc(movimientosDeDinero.ocurridoEl), desc(movimientosDeDinero.createdAt))
+
+  return filas
 }
 
 /** Plata que entra y no es una venta del día registrada en M6. */
@@ -503,6 +610,8 @@ export interface FilaDelLibro {
   trasladoId: string | null
   /** La cuenta del otro lado del traslado. `null` si no es un traslado. */
   cuentaContraparteId: string | null
+  /** Si tiene su comprobante adjunto — RN-GAS-18. Los bytes no viajan acá. */
+  tieneComprobante: boolean
   anulado: boolean
   motivoAnulacion: string | null
   createdAt: Date
@@ -530,10 +639,13 @@ export async function listarMovimientos(filtros: FiltrosDelLibro = {}): Promise<
       m: movimientosDeDinero,
       cuenta: cuentasDeDinero.nombre,
       proveedor: proveedores.nombre,
+      /* Solo el id: `contenido` pesa hasta 5 MB por fila. */
+      comprobanteId: comprobantes.id,
     })
     .from(movimientosDeDinero)
     .innerJoin(cuentasDeDinero, eq(cuentasDeDinero.id, movimientosDeDinero.cuentaId))
     .leftJoin(proveedores, eq(proveedores.id, movimientosDeDinero.proveedorId))
+    .leftJoin(comprobantes, eq(comprobantes.movimientoId, movimientosDeDinero.id))
     .where(condiciones.length > 0 ? and(...condiciones) : undefined)
     /*
      * Por fecha del hecho, y `created_at` desempata. Sin el segundo criterio,
@@ -559,6 +671,7 @@ export async function listarMovimientos(filtros: FiltrosDelLibro = {}): Promise<
     numeroDeFactura: f.m.numeroDeFactura,
     trasladoId: f.m.trasladoId,
     cuentaContraparteId: f.m.cuentaContraparteId,
+    tieneComprobante: f.comprobanteId !== null,
     anulado: f.m.anulado,
     motivoAnulacion: f.m.motivoAnulacion,
     createdAt: f.m.createdAt,

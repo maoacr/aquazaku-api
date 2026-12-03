@@ -37,7 +37,8 @@ export interface FilaDeBitacora {
 
 export interface Foto {
   saldos: Record<string, string>
-  movimientos: { id: string; anulado: boolean; efecto: string }[]
+  /** `tieneComprobante` va en la foto: un adjunto rechazado tampoco queda (D5). */
+  movimientos: { id: string; anulado: boolean; efecto: string; tieneComprobante: boolean }[]
   ok: number
   denegados: FilaDeBitacora[]
 }
@@ -71,8 +72,10 @@ export async function foto(app: FastifyInstance, admin: Sesion): Promise<Foto> {
     saldos: Object.fromEntries(
       (cuentas.json() as { id: string; saldo: string }[]).map((c) => [c.id, c.saldo]),
     ),
-    movimientos: (movimientos.json() as { id: string; anulado: boolean; efecto: string }[])
-      .map((m) => ({ id: m.id, anulado: m.anulado, efecto: m.efecto }))
+    movimientos: (
+      movimientos.json() as { id: string; anulado: boolean; efecto: string; tieneComprobante: boolean }[]
+    )
+      .map((m) => ({ id: m.id, anulado: m.anulado, efecto: m.efecto, tieneComprobante: m.tieneComprobante }))
       .sort((a, b) => a.id.localeCompare(b.id)),
     ok: bitacora.filter((f) => f.result === 'ok').length,
     denegados: bitacora.filter((f) => f.result === 'denied'),

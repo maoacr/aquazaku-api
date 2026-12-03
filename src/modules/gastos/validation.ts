@@ -66,6 +66,23 @@ export const esquemaDeEgreso = z.object({
   proveedorId: z.string().uuid().optional(),
   beneficiario: z.string().trim().min(1).optional(),
   numeroDeFactura: z.string().trim().min(1).optional(),
+  /* Registrar aunque la factura ya esté en otro egreso sin anular — RN-GAS-20. */
+  confirmarFacturaRepetida: z.boolean().optional(),
+})
+
+/*
+ * Comprobante — D5. JSON con el archivo en base64 (sin dependencias nuevas).
+ * Que el tipo esté permitido, que los bytes sean de ese tipo y el tamaño lo
+ * decide el servicio, con su código de error: acá solo la forma.
+ */
+export const esquemaDeComprobante = z.object({
+  nombre: z.string().trim().min(1, 'el nombre del archivo es lo que se ve al descargarlo').max(255),
+  tipoMime: z.string().trim().min(1),
+  contenidoBase64: z
+    .string()
+    .min(1, 'el archivo viene vacío')
+    .regex(/^[A-Za-z0-9+/]*={0,2}$/, 'el contenido va en base64')
+    .refine((s) => s.length % 4 === 0, 'el contenido va en base64'),
 })
 
 export const esquemaDeIngreso = z.object({

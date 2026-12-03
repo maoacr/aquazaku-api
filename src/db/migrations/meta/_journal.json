@@ -239,6 +239,13 @@
       "when": 1794510000000,
       "tag": "0033_arqueo_de_cajas",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1794520000000,
+      "tag": "0034_comprobantes_y_factura_repetida",
+      "breakpoints": true
     }
   ]
 }

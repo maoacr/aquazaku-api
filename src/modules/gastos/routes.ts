@@ -5,10 +5,17 @@ import { validar } from '@/lib/http'
 import { auditarSinBloquear } from '@/modules/auth/routes'
 import type { Action } from '@/modules/authz/matrix'
 import { ERROR_AUTH, requireAuth, requirePermission } from '@/modules/authz/middleware'
-import { alcanceDeCuentas, alcanzaA } from './alcance'
+import { alcanceDeCuentas, alcanzaA, rechazarCuentaFueraDeAlcance } from './alcance'
 import { aprobarArqueo, listarArqueos, rechazarArqueo, registrarArqueo } from './arqueos'
+import {
+  adjuntarComprobante,
+  contentDisposition,
+  cuentaDelMovimiento,
+  leerComprobante,
+} from './comprobantes'
 import { cambiarEstadoDeCuenta, crearCuentaBancaria, cuentasConSaldo } from './cuentas'
 import {
+  FacturaRepetida,
   type TipoDelLibro,
   anularMovimiento,
   gastosPorTipo,
@@ -23,6 +30,7 @@ import {
   esquemaDeAnulacion,
   esquemaDeAprobacionDeArqueo,
   esquemaDeArqueo,
+  esquemaDeComprobante,
   esquemaDeCuentaBancaria,
   esquemaDeEgreso,
   esquemaDeEstadoDeCuenta,
@@ -193,6 +201,24 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
         const creado = await registrarEgreso(datos, req.user?.id ?? null, contextoDe(req))
         return reply.code(201).send(creado)
       } catch (err) {
+        if (err instanceof FacturaRepetida) {
+          /*
+           * Avisar, no bloquear (RN-GAS-20): el 409 lleva con qué coincide para
+           * que quien registra decida. Recortado al alcance (D1): el `pos` ve
+           * solo las de su caja; de las demás sabe que existen, no qué son.
+           */
+          const alcance = await alcanceDeCuentas(req.user?.roles ?? [])
+          const coincidencias = err.coincidencias
+            .filter((c) => alcanzaA(alcance, c.cuentaId))
+            .map(({ id, ocurridoEl, monto, cuenta, tipoDeEgreso }) => ({
+              id,
+              ocurridoEl,
+              monto,
+              cuenta,
+              tipoDeEgreso,
+            }))
+          return manejarError(err, req, reply, 'gastos', 'gastos:crear', '(nuevo)', { coincidencias })
+        }
         return manejarError(err, req, reply, 'gastos', 'gastos:crear')
       }
     },
@@ -250,6 +276,95 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
       } catch (err) {
         return manejarError(err, req, reply, 'gastos', 'gastos:anular', id)
       }
+    },
+  )
+
+  // ── Comprobantes — S4, D5 ─────────────────────────────────────────────────
+
+  /**
+   * Adjuntar el soporte de un movimiento: el PDF de la factura o la foto del
+   * recibo, en base64 dentro del JSON.
+   *
+   * Mismo permiso y alcance que registrar el egreso (D5): `gastos:crear`, y el
+   * `pos` solo sobre movimientos de la caja menor. El `bodyLimit` de la ruta
+   * deja pasar 5 MB en base64 (≈6,7 MB) y nada mucho más grande: el tope real
+   * lo pone el servicio sobre los bytes decodificados (413).
+   */
+  app.post(
+    '/gastos/movimientos/:id/comprobante',
+    {
+      bodyLimit: LIMITE_DEL_CUERPO_CON_COMPROBANTE,
+      preHandler: [requireAuth, requirePermission('gastos', 'crear', { auditaLaRuta: true })],
+    },
+    async (req, reply) => {
+      const { id } = req.params as { id: string }
+      const datos = validar(esquemaDeComprobante, req.body, reply)
+      if (!datos) return
+
+      try {
+        const cuentaId = await cuentaDeMovimientoExistente(id)
+
+        /* El alcance se mira ANTES de tocar nada: el rechazo no dice si ya tenía comprobante. */
+        if (await rechazarCuentaFueraDeAlcance(req, reply, cuentaId, { resource: 'gastos', action: 'crear' })) {
+          return reply
+        }
+
+        /* La fila la escribe el servicio, dentro de su transacción — ADR-0007. */
+        const adjunto = await adjuntarComprobante(
+          id,
+          {
+            nombre: datos.nombre,
+            tipoMime: datos.tipoMime,
+            contenido: Buffer.from(datos.contenidoBase64, 'base64'),
+          },
+          req.user?.id ?? null,
+          contextoDe(req),
+        )
+        return reply.code(201).send(adjunto)
+      } catch (err) {
+        return manejarError(err, req, reply, 'gastos', 'gastos:crear', id)
+      }
+    },
+  )
+
+  /**
+   * Los bytes del comprobante, con su tipo y su nombre. `gastos:ver` con el
+   * alcance de D1: el `contador` ve todos; el `pos`, los de la caja menor.
+   */
+  app.get(
+    '/gastos/movimientos/:id/comprobante',
+    { preHandler: [requireAuth, requirePermission('gastos', 'ver')] },
+    async (req, reply) => {
+      const { id } = req.params as { id: string }
+
+      let cuentaId: string
+      try {
+        cuentaId = await cuentaDeMovimientoExistente(id)
+      } catch (err) {
+        if (err instanceof ErrorDeNegocio) {
+          return reply.code(err.status).send({ code: err.code, mensaje: err.message })
+        }
+        throw err
+      }
+
+      if (await rechazarCuentaFueraDeAlcance(req, reply, cuentaId, { resource: 'gastos', action: 'ver' })) {
+        return reply
+      }
+
+      const archivo = await leerComprobante(id)
+      if (!archivo) {
+        return reply
+          .code(404)
+          .send({ code: 'COMPROBANTE_NO_ENCONTRADO', mensaje: 'ese movimiento no tiene comprobante adjunto' })
+      }
+
+      return reply
+        .header('Content-Type', archivo.tipoMime)
+        .header('Content-Disposition', contentDisposition(archivo.nombre))
+        /* El tipo ya se verificó por la firma al subirlo: que el navegador no adivine otro. */
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('Cache-Control', 'private, no-store')
+        .send(archivo.contenido)
     },
   )
 
@@ -380,6 +495,21 @@ export async function gastosRoutes(app: FastifyInstance): Promise<void> {
   )
 }
 
+/**
+ * 7 MB: 5 MB en base64 son ≈6,7 MB, más el resto del JSON. El 1 MB por defecto
+ * de Fastify no alcanza para un comprobante — D5.
+ */
+const LIMITE_DEL_CUERPO_CON_COMPROBANTE = 7 * 1024 * 1024
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** La cuenta del movimiento, o 404 si no existe — incluido un id que no es uuid. */
+async function cuentaDeMovimientoExistente(id: string): Promise<string> {
+  const cuentaId = UUID.test(id) ? await cuentaDelMovimiento(id) : null
+  if (!cuentaId) throw new ErrorDeNegocio('MOVIMIENTO_NO_ENCONTRADO', 404, 'ese movimiento no existe')
+  return cuentaId
+}
+
 /** La cuenta pedida está fuera de lo que este usuario puede tocar: ya se respondió 403. */
 const FUERA_DE_ALCANCE = Symbol('fuera de alcance')
 /** El usuario está restringido y no tiene ninguna cuenta: el listado sale vacío. */
@@ -429,6 +559,8 @@ async function manejarError(
   resource: 'gastos' | 'cuentas' | 'arqueos',
   action: string,
   resourceId = '(nuevo)',
+  /** Campos además de `{ code, mensaje }` — p. ej. las coincidencias de una factura repetida. */
+  extra: Record<string, unknown> = {},
 ): Promise<FastifyReply> {
   if (err instanceof ErrorDeNegocio) {
     await auditarSinBloquear(req, {
@@ -440,7 +572,7 @@ async function manejarError(
       payload: { motivo: err.code, resourceId },
     })
 
-    return reply.code(err.status).send({ code: err.code, mensaje: err.message })
+    return reply.code(err.status).send({ code: err.code, mensaje: err.message, ...extra })
   }
 
   throw err

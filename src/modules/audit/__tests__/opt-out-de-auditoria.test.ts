@@ -160,8 +160,9 @@ const SE_AUDITAN_SOLAS: Record<string, string> = {
    * y reconstruir un descuadre exige volver a sumar el libro entero hasta esa
    * fecha.
    */
+  /* El comprobante comparte permiso con el egreso (D5): lo separa `operacion`. */
   'gastos → gastos:crear':
-    'gastos/libro.ts — emite el egreso con la cuenta, el monto, el concepto y el saldo resultante',
+    'gastos/libro.ts — emite el egreso con la cuenta, el monto, el concepto, el saldo resultante y, si se confirmó una factura repetida, la marca; gastos/comprobantes.ts emite el comprobante con su nombre, tipo, tamaño y SHA-256',
   'gastos → gastos:registrar':
     'gastos/libro.ts — emite el ingreso y el saldo inicial con la cuenta, el monto y el saldo resultante, separados por `operacion`',
   /* Trasladar y anular el traslado comparten permiso: los separa `operacion`. */

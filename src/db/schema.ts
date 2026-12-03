@@ -2602,6 +2602,13 @@ export const movimientosDeDinero = pgTable(
     uniqueIndex('movimientos_dinero_una_pata_por_cuenta')
       .on(t.trasladoId, t.cuentaId)
       .where(sql`${t.trasladoId} IS NOT NULL`),
+    /*
+     * La guardia de factura repetida — RN-GAS-20 (migración 0034). Misma
+     * expresión que `facturaNormalizadaSql` en `gastos/libro.ts`.
+     */
+    index('movimientos_dinero_por_factura_idx')
+      .on(sql`upper(regexp_replace(${t.numeroDeFactura}, '\\s', '', 'g'))`)
+      .where(sql`${t.tipo} = 'egreso' AND ${t.anulado} = false AND ${t.numeroDeFactura} IS NOT NULL`),
   ],
 )
 
@@ -2685,3 +2692,50 @@ export const arqueos = pgTable(
 )
 
 export type Arqueo = typeof arqueos.$inferSelect
+
+/** `bytea` — Drizzle no lo trae; postgres-js lo entrega como `Buffer`. */
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return 'bytea'
+  },
+})
+
+/**
+ * El soporte de un movimiento del libro — M17, tramo 2 (S4, D5, RN-GAS-18).
+ *
+ * Uno por movimiento (`movimiento_id` único), en la base (`bytea`, L7).
+ * Inmutable: un trigger frena el UPDATE y el rol de la app no tiene DELETE
+ * (migración 0034). Si el movimiento se anula, el comprobante se queda.
+ *
+ * `contenido` NUNCA se selecciona en listados: pesa hasta 5 MB por fila.
+ */
+export const comprobantes = pgTable(
+  'comprobantes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    movimientoId: uuid('movimiento_id')
+      .notNull()
+      .unique()
+      .references(() => movimientosDeDinero.id, { onDelete: 'restrict' }),
+    nombreDeArchivo: text('nombre_de_archivo').notNull(),
+    tipoMime: text('tipo_mime').notNull(),
+    tamano: integer('tamano').notNull(),
+    /** Hex del SHA-256 del contenido: lo que va a la bitácora en vez de los bytes. */
+    sha256: text('sha256').notNull(),
+    contenido: bytea('contenido').notNull(),
+    subidoPor: uuid('subido_por').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('comprobantes_nombre_no_vacio', sql`length(btrim(${t.nombreDeArchivo})) > 0`),
+    check(
+      'comprobantes_tipo_permitido',
+      sql`${t.tipoMime} IN ('application/pdf', 'image/jpeg', 'image/png', 'image/webp')`,
+    ),
+    check('comprobantes_tamano_es_el_contenido', sql`${t.tamano} = octet_length(${t.contenido})`),
+    check('comprobantes_hasta_5_mb', sql`${t.tamano} > 0 AND ${t.tamano} <= 5242880`),
+    check('comprobantes_sha256_hex', sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
+  ],
+)
+
+export type Comprobante = typeof comprobantes.$inferSelect
