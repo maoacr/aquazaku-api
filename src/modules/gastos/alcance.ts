@@ -1,7 +1,10 @@
 import { and, eq } from 'drizzle-orm'
 import { db } from '@/db/client'
 import { cuentasDeDinero } from '@/db/schema'
-import type { Role } from '@/modules/authz/matrix'
+import type { FastifyReply, FastifyRequest } from 'fastify'
+import { auditarSinBloquear } from '@/modules/auth/routes'
+import { ERROR_AUTH } from '@/modules/authz/middleware'
+import type { Action, Resource, Role } from '@/modules/authz/matrix'
 
 /**
  * Qué cuentas puede ver y operar quien hace el pedido — M17, tramo 2 (D1).
@@ -44,4 +47,38 @@ export async function alcanceDeCuentas(roles: readonly Role[]): Promise<AlcanceD
 /** ¿El alcance deja tocar esta cuenta? */
 export function alcanzaA(alcance: AlcanceDeCuentas, cuentaId: string): boolean {
   return !alcance.restringido || alcance.cuentaId === cuentaId
+}
+
+/**
+ * Corta una escritura que sale de una cuenta fuera del alcance — D1.
+ *
+ * Para las rutas de OTROS módulos que mueven plata del libro (las compras,
+ * RN-GAS-11): el alcance es de la plata, no de `/gastos/egresos`. Responde 403
+ * con el formato del middleware y deja la fila `denied` antes de que el
+ * servicio toque la cuenta, así el rechazo no filtra el saldo ajeno.
+ *
+ * Devuelve `true` si ya respondió.
+ */
+export async function rechazarCuentaFueraDeAlcance(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  cuentaId: string | undefined,
+  permiso: { resource: Resource; action: Action },
+): Promise<boolean> {
+  if (cuentaId === undefined) return false
+
+  const alcance = await alcanceDeCuentas(req.user?.roles ?? [])
+  if (alcanzaA(alcance, cuentaId)) return false
+
+  await auditarSinBloquear(req, {
+    userId: req.user?.id ?? null,
+    rolEjercido: req.user?.roles ?? [],
+    action: `${permiso.resource}:${permiso.action}`,
+    resource: permiso.resource,
+    result: 'denied',
+    payload: { motivo: 'CUENTA_FUERA_DE_ALCANCE', cuentaId },
+  })
+
+  reply.code(403).send({ code: ERROR_AUTH.SIN_PERMISO, resource: permiso.resource, action: permiso.action })
+  return true
 }

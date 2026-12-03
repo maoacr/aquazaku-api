@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp } from '@/app'
-import { closeDb } from '@/db/client'
+import { closeDb, db } from '@/db/client'
+import { proveedores } from '@/db/schema'
+import { crearInsumo } from '@/modules/insumos/service'
 import { hoyEnLaPlanta } from '@/lib/dia'
 import { resetDb } from '@/test/db'
 import { type Sesion, cliente, foto, sesionDe, soloSeAgregaronDenegados } from './http'
@@ -386,5 +388,67 @@ describe('el admin sigue operando todo', () => {
       'saldo_inicial',
       'saldo_inicial',
     ])
+  })
+})
+
+/**
+ * Las compras también mueven plata — RN-GAS-11. Si el `pos` pudiera pagar una
+ * compra desde la caja mayor o el banco, la restricción de D1 sería solo de
+ * `/gastos/egresos` y no de la plata: cualquier ruta que escribe en el libro
+ * tiene que respetar el mismo alcance (hallazgo B1 del verificador).
+ */
+describe('el pos y las compras', () => {
+  let proveedorId: string
+  let insumoId: string
+
+  beforeEach(async () => {
+    const [p] = await db.insert(proveedores).values({ nombre: 'Plásticos del Caribe' }).returning()
+    proveedorId = p!.id
+    insumoId = (
+      await crearInsumo(
+        { codigo: 'TAPA', nombre: 'Tapa', minimo: 200 },
+        { userId: null, rolEjercido: ['admin'], requestId: 'req-de-prueba' },
+      )
+    ).id
+  })
+
+  const compra = (extra: object) => ({
+    method: 'POST' as const,
+    url: '/compras',
+    payload: { proveedorId, lineas: [{ insumoId, cantidad: 1, costoUnitario: '1000.00' }], ...extra },
+  })
+
+  it('paga una compra de contado desde la caja menor, como antes', async () => {
+    const pos = await sesionDe('pos')
+    const r = await pedir(pos, compra({ medioDePago: 'efectivo', cuentaId: cajaMenor }))
+    expect(r.statusCode).toBe(201)
+  })
+
+  it('no paga una compra de contado desde la caja mayor ni ve su saldo', async () => {
+    const pos = await sesionDe('pos')
+    const antes = await foto(app, admin)
+
+    const r = await pedir(pos, compra({ medioDePago: 'efectivo', cuentaId: cajaMayor }))
+
+    expect(r.statusCode).toBe(403)
+    expect(r.body).not.toMatch(/tiene \d/)
+    soloSeAgregaronDenegados(antes, await foto(app, admin), 1)
+  })
+
+  it('no paga una compra a crédito desde el banco', async () => {
+    const credito = await pedir(admin, compra({ medioDePago: 'credito', venceEl: HOY }))
+    expect(credito.statusCode).toBe(201)
+    const pos = await sesionDe('pos')
+    const antes = await foto(app, admin)
+
+    const r = await pedir(pos, {
+      method: 'POST',
+      url: `/compras/${credito.json().compra.id}/pago`,
+      payload: { cuentaId: banco },
+    })
+
+    expect(r.statusCode).toBe(403)
+    expect(r.body).not.toMatch(/tiene \d/)
+    soloSeAgregaronDenegados(antes, await foto(app, admin), 1)
   })
 })
