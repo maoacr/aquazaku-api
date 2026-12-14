@@ -5,6 +5,7 @@ import { codigosDeDescuento, lineasDeVenta, productos, ventas } from '@/db/schem
 import { registrarVenta } from '@/modules/ventas/venta'
 import { crearLoteConEntrada } from '@/modules/stock/service'
 import { resetDb } from '@/test/db'
+import { enDias, haceDias } from '@/test/dia'
 
 /**
  * El precio escrito a mano en la línea — RN-VEN-15.
@@ -36,7 +37,12 @@ import { resetDb } from '@/test/db'
  * parte el ítem en dos lotes.
  */
 
-const HOY = '2026-08-26'
+/*
+ * Las fechas se calculan desde el reloj real: ver `src/test/dia.ts`. Escritas a
+ * mano envejecen, y la suite se pone roja sin que nadie toque el código.
+ */
+const HOY = haceDias(0)
+const HACE_CATORCE_DIAS = haceDias(14)
 
 let botellonId: string
 let pacaId: string
@@ -84,7 +90,7 @@ beforeEach(async () => {
 
   for (const productoId of [botellonId, pacaId]) {
     await crearLoteConEntrada(
-      { productoId, fechaEmpaque: '2026-08-01', cantidad: 100, tipo: 'produccion', registradoPor: null },
+      { productoId, fechaEmpaque: haceDias(10), cantidad: 100, tipo: 'produccion', registradoPor: null },
       db,
     )
   }
@@ -197,8 +203,8 @@ describe('el precio manual y el código de descuento', () => {
       codigo: 'VERANO2026',
       tipo: 'porcentaje',
       valor: '10',
-      vigenciaDesde: '2026-01-01',
-      vigenciaHasta: '2026-12-31',
+      vigenciaDesde: haceDias(30),
+      vigenciaHasta: enDias(30),
     })
 
   /**
@@ -247,7 +253,7 @@ describe('el precio manual cuando FIFO parte el ítem', () => {
     await crearLoteConEntrada(
       {
         productoId: botellonId,
-        fechaEmpaque: '2026-08-10',
+        fechaEmpaque: haceDias(20),
         cantidad: 100,
         tipo: 'produccion',
         registradoPor: null,
@@ -276,7 +282,7 @@ describe('el precio manual junto con la fecha anterior', () => {
   it('queda fechada ese día y con el precio de ese día', async () => {
     const { venta } = await vender({
       items: [{ productoId: botellonId, cantidad: 2, precioManual: '3500' }],
-      ocurrioEn: '2026-08-12',
+      ocurrioEn: HACE_CATORCE_DIAS,
     })
 
     const [guardada] = await db.select().from(ventas).where(eq(ventas.id, venta.id))
@@ -284,7 +290,7 @@ describe('el precio manual junto con la fecha anterior', () => {
       guardada!.createdAt,
     )
 
-    expect(dia).toBe('2026-08-12')
+    expect(dia).toBe(HACE_CATORCE_DIAS)
     expect(guardada?.total).toBe('7000.00')
   })
 })
