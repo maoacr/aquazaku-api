@@ -6,6 +6,7 @@ import { ErrorDeNegocio } from '@/lib/errors'
 import { registrarVenta } from '@/modules/ventas/venta'
 import { crearLoteConEntrada } from '@/modules/stock/service'
 import { resetDb } from '@/test/db'
+import { haceDias } from '@/test/dia'
 
 /**
  * Una venta que ocurrió ANTES de registrarse — RN-VEN-14.
@@ -31,7 +32,12 @@ import { resetDb } from '@/test/db'
  * la carga tardía en un rechazo inexplicable.
  */
 
-const HOY = '2026-08-26'
+/*
+ * Las fechas se calculan desde el reloj real: ver `src/test/dia.ts`. Escritas a
+ * mano, este archivo se pone rojo solo cuando pasan noventa días.
+ */
+const HOY = haceDias(0)
+const HACE_SEIS_DIAS = haceDias(6)
 
 let botellonId: string
 
@@ -57,7 +63,7 @@ beforeEach(async () => {
   await crearLoteConEntrada(
     {
       productoId: botellonId,
-      fechaEmpaque: '2026-08-01',
+      fechaEmpaque: haceDias(10),
       cantidad: 100,
       tipo: 'produccion',
       registradoPor: null,
@@ -90,14 +96,14 @@ describe('por defecto, la venta es de hoy', () => {
 
 describe('una venta de un día anterior', () => {
   it('queda fechada ese día, no hoy', async () => {
-    const { venta } = await vender({ ocurrioEn: '2026-08-20' })
+    const { venta } = await vender({ ocurrioEn: HACE_SEIS_DIAS })
 
     const [guardada] = await db.select().from(ventas).where(eq(ventas.id, venta.id))
     const dia = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(
       guardada!.createdAt,
     )
 
-    expect(dia).toBe('2026-08-20')
+    expect(dia).toBe(HACE_SEIS_DIAS)
   })
 
   /**
@@ -110,7 +116,7 @@ describe('una venta de un día anterior', () => {
    * pedir un dato inventado.
    */
   it('se ancla al mediodía, lejos del borde del día', async () => {
-    const { venta } = await vender({ ocurrioEn: '2026-08-20' })
+    const { venta } = await vender({ ocurrioEn: HACE_SEIS_DIAS })
 
     const [guardada] = await db.select().from(ventas).where(eq(ventas.id, venta.id))
     const hora = new Intl.DateTimeFormat('en-GB', {
@@ -126,7 +132,7 @@ describe('una venta de un día anterior', () => {
    * ocurrió: hacerlo ahora no cuenta dos veces, corrige lo que faltaba.
    */
   it('descuenta el stock igual que una venta de hoy', async () => {
-    await vender({ ocurrioEn: '2026-08-20' })
+    await vender({ ocurrioEn: HACE_SEIS_DIAS })
 
     const [lote] = await db.select().from(lotes).where(eq(lotes.productoId, botellonId))
 

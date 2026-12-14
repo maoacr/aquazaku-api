@@ -8,8 +8,8 @@ import { crearLoteConEntrada } from '@/modules/stock/service'
 import { corregirVenta } from '@/modules/ventas/correccion'
 import { registrarVenta } from '@/modules/ventas/venta'
 import { DIAS_MAXIMOS_HACIA_ATRAS } from '@/modules/ventas/venta'
-import { hoyEnLaPlanta } from '@/lib/dia'
 import { resetDb } from '@/test/db'
+import { enDias, haceDias } from '@/test/dia'
 import { usuarioAutenticado } from '@/test/fixtures'
 
 const UN_CONTEXTO = { userId: null, rolEjercido: ['admin'], requestId: 'req-de-prueba' }
@@ -37,7 +37,11 @@ const UN_CONTEXTO = { userId: null, rolEjercido: ['admin'], requestId: 'req-de-p
  * nada.
  */
 
-const HOY = '2026-08-26'
+/*
+ * Las fechas se calculan desde el reloj real: ver `src/test/dia.ts`. Escritas a
+ * mano envejecen, y la suite se pone roja sin que nadie toque el código.
+ */
+const HOY = haceDias(0)
 const MOTIVO = 'la venta no registró a qué dirección se entregó'
 
 let productoId: string
@@ -75,11 +79,11 @@ beforeEach(async () => {
 
   /* Dos lotes, para que FEFO tenga de dónde elegir y pueda equivocarse. */
   await crearLoteConEntrada(
-    { productoId, fechaEmpaque: '2026-08-01', cantidad: 10, tipo: 'produccion', registradoPor: null },
+    { productoId, fechaEmpaque: haceDias(25), cantidad: 10, tipo: 'produccion', registradoPor: null },
     db,
   )
   await crearLoteConEntrada(
-    { productoId, fechaEmpaque: '2026-08-20', cantidad: 10, tipo: 'produccion', registradoPor: null },
+    { productoId, fechaEmpaque: haceDias(6), cantidad: 10, tipo: 'produccion', registradoPor: null },
     db,
   )
 
@@ -234,7 +238,8 @@ describe('qué queda después', () => {
  * después pide tres a un stock donde ese lote ya no existe.
  */
 describe('una venta vieja, sobre un lote que ya venció', () => {
-  const DENTRO_DE_UN_MES = '2026-09-25'
+  /* Un mes adelante: para entonces los dos lotes de hoy ya vencieron. */
+  const DENTRO_DE_UN_MES = enDias(30)
 
   it('sin `ocurrioEn`, la corrección rebota: FEFO mira HOY y el lote ya venció', async () => {
     const vieja = await ventaVieja()
@@ -277,22 +282,6 @@ describe('una venta vieja, sobre un lote que ya venció', () => {
  * vez de ofrecer un botón que rebota.
  */
 describe('el alcance del lápiz', () => {
-  /*
-   * La fecha se calcula desde `hoyEnLaPlanta()` y NO se escribe fija.
-   *
-   * `exigirFechaRegistrable` llama al reloj adentro en vez de recibir el `hoy`
-   * que le inyecta el resto del módulo, así que el tope se mide contra el
-   * calendario REAL. Un `ocurrioEn: '2026-05-01'` escrito a mano pasaría hoy y
-   * fallaría en marzo — la clase de test que se rompe sin que nadie toque el
-   * código.
-   */
-  const haceDias = (dias: number) => {
-    const d = new Date(`${hoyEnLaPlanta()}T12:00:00-05:00`)
-    d.setDate(d.getDate() - dias)
-
-    return d.toISOString().slice(0, 10)
-  }
-
   it('una venta de más de 90 días no se puede corregir, y el motivo es explícito', async () => {
     const vieja = await ventaVieja()
 

@@ -19,6 +19,7 @@ import { registrarDevolucion } from '@/modules/ventas/devoluciones'
 import { deudaDe } from '@/modules/ventas/saldo'
 import { registrarVenta } from '@/modules/ventas/venta'
 import { resetDb } from '@/test/db'
+import { haceDias } from '@/test/dia'
 import { usuarioAutenticado, direccionDe } from '@/test/fixtures'
 
 const UN_CONTEXTO = { userId: null, rolEjercido: ['admin'], requestId: 'req-de-prueba' }
@@ -32,7 +33,12 @@ const UN_CONTEXTO = { userId: null, rolEjercido: ['admin'], requestId: 'req-de-p
  * meses después sin nada que lo explique.
  */
 
-const HOY = '2026-08-26'
+/*
+ * Las fechas se calculan desde el reloj real: ver `src/test/dia.ts`. Escritas a
+ * mano envejecen, y la suite se pone roja sin que nadie toque el código.
+ */
+const HOY = haceDias(0)
+const HACE_SEIS_DIAS = haceDias(6)
 const MOTIVO = 'el precio se cargó mal: se cobraron 8.000 y quedaron 10.000'
 
 let productoId: string
@@ -229,7 +235,7 @@ describe('la corrección reemplaza, no edita', () => {
     const { venta } = await vender(admin.usuario.id)
 
     /*
-     * `hoy: HOY` es 2026-08-26, el override es 2026-08-20. La nueva
+     * El override queda seis días antes de `hoy: HOY`. La nueva
      * debería caer en el día 20, no en el 26.
      */
     const { venta: nueva } = await corregirVenta(
@@ -238,7 +244,7 @@ describe('la corrección reemplaza, no edita', () => {
         medioDePago: 'efectivo',
         items: [{ productoId, cantidad: 3 }],
         motivo: MOTIVO,
-        ocurrioEn: '2026-08-20',
+        ocurrioEn: HACE_SEIS_DIAS,
         hoy: HOY,
       },
       como(admin.usuario.id, ['admin']),
@@ -246,7 +252,7 @@ describe('la corrección reemplaza, no edita', () => {
     )
 
     const isoNueva = nueva.createdAt.toISOString().slice(0, 10)
-    expect(isoNueva).toBe('2026-08-20')
+    expect(isoNueva).toBe(HACE_SEIS_DIAS)
     expect(isoNueva).not.toBe(HOY)
   })
 
@@ -272,7 +278,7 @@ describe('la corrección reemplaza, no edita', () => {
    */
   it('sin `ocurrioEn` hereda el instante exacto de la vieja', async () => {
     const admin = await usuarioAutenticado('admin')
-    const { venta } = await vender(admin.usuario.id, { ocurrioEn: '2026-08-20' })
+    const { venta } = await vender(admin.usuario.id, { ocurrioEn: HACE_SEIS_DIAS })
 
     const { venta: nueva } = await corregir(venta.id, como(admin.usuario.id, ['admin']))
 
@@ -284,15 +290,15 @@ describe('la corrección reemplaza, no edita', () => {
     const { venta } = await vender(admin.usuario.id)
 
     const { venta: nueva } = await corregir(venta.id, como(admin.usuario.id, ['admin']), {
-      ocurrioEn: '2026-08-20',
+      ocurrioEn: HACE_SEIS_DIAS,
     })
 
     /*
-     * 2026-08-20 al mediodía de Bogotá es 2026-08-20T17:00:00.000Z — el helper
+     * El mediodía de Bogotá del día del override es ese mismo día a las 17:00Z — el helper
      * `exigirFechaRegistrable` ancla a `T12:00:00-05:00`, que es la zona de la
      * planta. La hora UTC sale de sumar 5 horas al mediodía local.
      */
-    expect(nueva.createdAt.toISOString()).toBe('2026-08-20T17:00:00.000Z')
+    expect(nueva.createdAt.toISOString()).toBe(`${HACE_SEIS_DIAS}T17:00:00.000Z`)
     expect(venta.createdAt.getTime()).not.toBe(nueva.createdAt.getTime())
   })
 
@@ -331,12 +337,12 @@ describe('la corrección reemplaza, no edita', () => {
    */
   it('con `ocurrioEn` igual a la original persiste igual y la auditoría registra el visto bueno', async () => {
     const admin = await usuarioAutenticado('admin')
-    const { venta } = await vender(admin.usuario.id, { ocurrioEn: '2026-08-20' })
+    const { venta } = await vender(admin.usuario.id, { ocurrioEn: HACE_SEIS_DIAS })
 
     const { venta: nueva, reemplazada } = await corregir(
       venta.id,
       como(admin.usuario.id, ['admin']),
-      { ocurrioEn: '2026-08-20' },
+      { ocurrioEn: HACE_SEIS_DIAS },
     )
 
     expect(nueva.createdAt.getTime()).toBe(venta.createdAt.getTime())
