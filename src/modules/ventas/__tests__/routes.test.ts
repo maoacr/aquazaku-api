@@ -7,6 +7,7 @@ import { auditLog, clientes, productos, ventas } from '@/db/schema'
 import type { Role } from '@/modules/authz/matrix'
 import { crearLoteConEntrada } from '@/modules/stock/service'
 import { resetDb } from '@/test/db'
+import { enDias, haceDias } from '@/test/dia'
 import { usuarioAutenticado, direccionDe } from '@/test/fixtures'
 
 let app: FastifyInstance
@@ -15,7 +16,8 @@ let productoId: string
 let clienteId: string
 let direccionId: string
 
-const HOY = new Date().toISOString().slice(0, 10)
+const HOY = haceDias(0)
+const HACE_SEIS_DIAS = haceDias(6)
 
 beforeEach(async () => {
   await resetDb()
@@ -358,16 +360,16 @@ describe('corregir una venta', () => {
       url: `/ventas/${original.venta.id}/correccion`,
       payload: conProducto({
         motivo: 'se cargó con la fecha equivocada: era de tres días atrás',
-        ocurrioEn: '2026-08-20',
+        ocurrioEn: HACE_SEIS_DIAS,
       }),
     })
 
     expect(res.statusCode).toBe(201)
     /*
-     * 2026-08-20 al mediodía de Bogotá es 2026-08-20T17:00:00.000Z — el helper
+     * El mediodía de Bogotá del día del override es ese mismo día a las 17:00Z — el helper
      * ancla a `T12:00:00-05:00`, y la zona se serializa a UTC.
      */
-    expect(res.json().venta.createdAt).toBe('2026-08-20T17:00:00.000Z')
+    expect(res.json().venta.createdAt).toBe(`${HACE_SEIS_DIAS}T17:00:00.000Z`)
   })
 
   it('rechaza `ocurrioEn` futuro con 422 VENTA_EN_EL_FUTURO', async () => {
@@ -447,7 +449,7 @@ describe('corregir una venta', () => {
       url: `/ventas/${original.venta.id}/correccion`,
       payload: conProducto({
         motivo: 'verifico que la auditoría registra ambas fechas distintas',
-        ocurrioEn: '2026-08-20',
+        ocurrioEn: HACE_SEIS_DIAS,
       }),
     })
 
@@ -459,7 +461,7 @@ describe('corregir una venta', () => {
     const payload = fila?.payload as Record<string, unknown>
     expect(payload.ocurrioEnAnterior).toBe(original.venta.createdAt)
     expect(payload.ocurrioEnNuevo).not.toBe(payload.ocurrioEnAnterior)
-    expect(payload.ocurrioEnNuevo).toBe('2026-08-20T17:00:00.000Z')
+    expect(payload.ocurrioEnNuevo).toBe(`${HACE_SEIS_DIAS}T17:00:00.000Z`)
     expect(payload.ocurrioEn).toBeUndefined()
   })
 
@@ -844,8 +846,8 @@ describe('los códigos de descuento son del admin — RN-VEN-13', () => {
     codigo: 'VERANO2026',
     tipo: 'porcentaje',
     valor: '10',
-    vigenciaDesde: '2026-01-01',
-    vigenciaHasta: '2026-12-31',
+    vigenciaDesde: haceDias(30),
+    vigenciaHasta: enDias(30),
   }
 
   it('el `pos` no los crea', async () => {
