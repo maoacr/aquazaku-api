@@ -1,0 +1,29 @@
+meta {
+  name: Y el anulado ya no cuenta
+  type: http
+  seq: 16
+}
+
+get {
+  url: {{baseUrl}}/gastos/por-tipo
+}
+
+docs {
+  La otra mitad de la anulación: el gasto anulado **sale de la cuenta del mes**.
+
+  Es la diferencia entre anular y tachar. Si el total de «transporte» siguiera
+  incluyendo un acarreo que nadie pagó, el informe del mes afirmaría un gasto
+  que no existió — y nadie revisa un informe contra el libro movimiento por
+  movimiento.
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("transporte ya no está", function() {
+    const tipos = res.getBody().map((g) => g.tipoDeEgreso);
+    expect(tipos).to.not.include("transporte");
+  });
+}

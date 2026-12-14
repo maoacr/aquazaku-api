@@ -1,0 +1,37 @@
+meta {
+  name: Esa sí se esconde
+  type: http
+  seq: 12
+}
+
+patch {
+  url: {{baseUrl}}/cuentas/{{cuentaVaciaId}}/estado
+  body: json
+}
+
+body:json {
+  {
+    "activa": false
+  }
+}
+
+docs {
+  Sin saldo no hay nada que explicar, así que la cuenta se va del desplegable.
+
+  No se borra: la fila queda, con sus movimientos si algún día los tuvo. Una
+  cuenta borrada se llevaría puesto el historial de la plata que pasó por ella,
+  que es justo lo que el libro existe para conservar.
+
+  Y queda en la bitácora como `cuentas:desactivar` — distinto de `cuentas:editar`
+  con el que se reactiva, porque son dos decisiones distintas.
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("queda inactiva", function() {
+    expect(res.getBody().activa).to.equal(false);
+  });
+}

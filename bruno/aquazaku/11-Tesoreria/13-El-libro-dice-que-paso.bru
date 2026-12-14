@@ -1,0 +1,38 @@
+meta {
+  name: El libro dice qué pasó
+  type: http
+  seq: 13
+}
+
+get {
+  url: {{baseUrl}}/gastos/movimientos
+}
+
+docs {
+  El libro: todo lo que movió plata, en orden, con el nombre de la cuenta ya
+  resuelto.
+
+  Viene ordenado por **fecha del hecho**, no por cuándo se cargó, y `created_at`
+  desempata. Sin el segundo criterio, dos movimientos del mismo día podrían
+  salir en distinto orden en dos cargas de la misma pantalla — y una lista de
+  plata que cambia de orden sola hace dudar de los números.
+
+  Los anulados no vienen salvo que se pidan: nunca movieron plata.
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("están los dos saldos iniciales, el gasto y el aporte", function() {
+    const tipos = res.getBody().map((m) => m.tipo);
+    expect(tipos.filter((t) => t === "saldo_inicial")).to.have.lengthOf(2);
+    expect(tipos).to.include("egreso");
+    expect(tipos).to.include("ingreso");
+  });
+
+  test("y cada fila dice de qué cuenta es, por nombre", function() {
+    res.getBody().forEach((m) => expect(m.cuenta).to.be.a("string"));
+  });
+}
