@@ -274,12 +274,40 @@ describe('el precio manual cuando FIFO parte el ítem', () => {
   })
 })
 
+/**
+ * ── Por qué el lote también se fecha relativo ───────────────────────────────
+ *
+ * Este test se puso rojo solo el 12-nov-2026: usaba `ocurrioEn: '2026-08-12'`
+ * para probar «una venta de hace dos semanas», y esa fecha quedó a 92 días
+ * contra un tope de 90. `exigirFechaRegistrable` llama al reloj adentro en vez
+ * de recibir el `hoy` inyectado, así que el tope se mide contra el calendario
+ * real aunque el test viva en un mundo fijo.
+ *
+ * Y entonces el lote tiene que vivir en el presente: `ocurrioEn` reemplaza a
+ * `hoy` para TODO lo que se evalúa por fecha, FEFO incluido, así que un lote
+ * empacado en agosto no existe para una venta de hace dos semanas.
+ *
+ * Desde que las fechas del archivo entero salen de `@/test/dia`, esto dejó de
+ * ser la excepción y pasó a ser la regla.
+ */
 describe('el precio manual junto con la fecha anterior', () => {
   /**
    * El caso completo por el que existe la feature: una venta de hace dos
    * semanas, al precio que de verdad se cobró ese día.
    */
   it('queda fechada ese día y con el precio de ese día', async () => {
+    /* Un lote que ya existía hace dos semanas: el del `beforeEach` es de agosto. */
+    await crearLoteConEntrada(
+      {
+        productoId: botellonId,
+        fechaEmpaque: haceDias(20),
+        cantidad: 10,
+        tipo: 'produccion',
+        registradoPor: null,
+      },
+      db,
+    )
+
     const { venta } = await vender({
       items: [{ productoId: botellonId, cantidad: 2, precioManual: '3500' }],
       ocurrioEn: HACE_CATORCE_DIAS,
