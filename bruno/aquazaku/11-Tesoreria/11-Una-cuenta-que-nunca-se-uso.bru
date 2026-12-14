@@ -1,0 +1,41 @@
+meta {
+  name: Una cuenta que nunca se usó
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/cuentas
+  body: json
+}
+
+body:json {
+  {
+    "nombre": "Davivienda corriente",
+    "banco": "Davivienda",
+    "numero": "00480099887",
+    "tipoDeCuentaBancaria": "corriente"
+  }
+}
+
+docs {
+  La cuenta que se abrió y nunca se movió: la que sí se puede esconder.
+
+  Existe para probar el otro lado de la regla anterior. Sin ella, la colección
+  diría que desactivar una cuenta está prohibido, cuando lo que está prohibido
+  es desactivar una **con plata**.
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("cuentaVaciaId", res.getBody().id);
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("nace en cero", function() {
+    expect(res.getBody().activa).to.equal(true);
+  });
+}
