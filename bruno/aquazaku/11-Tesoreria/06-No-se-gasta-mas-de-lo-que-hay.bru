@@ -1,0 +1,44 @@
+meta {
+  name: No se gasta más de lo que hay
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/gastos/egresos
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMenorId}}",
+    "tipoDeEgreso": "repuesto",
+    "monto": "9999999.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "concepto": "Un repuesto que la caja no alcanza a pagar"
+  }
+}
+
+docs {
+  `RN-GAS-03`. Una caja **no puede quedar en negativo**, y eso se frena al
+  registrar, no al cerrar el mes.
+
+  Una caja física no puede tener menos de cero pesos adentro: si el libro lo
+  acepta, el libro dejó de describir la caja. Y el descuadre no se nota el día
+  que pasa, sino semanas después, cuando ya no hay forma de saber cuál de los
+  movimientos sobraba.
+
+  La cuenta se bloquea dentro de la transacción antes de decidir, así que dos
+  gastos simultáneos no pueden colarse por el hueco entre leer el saldo y
+  escribir el movimiento.
+}
+
+tests {
+  test("responde 422", function() {
+    expect(res.getStatus()).to.equal(422);
+  });
+
+  test("es SALDO_INSUFICIENTE", function() {
+    expect(res.getBody().code).to.equal("SALDO_INSUFICIENTE");
+  });
+}

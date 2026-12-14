@@ -1,0 +1,34 @@
+meta {
+  name: En qué se gastó la plata
+  type: http
+  seq: 14
+}
+
+get {
+  url: {{baseUrl}}/gastos/por-tipo
+}
+
+docs {
+  La pregunta que el módulo vino a contestar: **en qué se nos fue la plata este
+  mes**.
+
+  Sin `desde` y `hasta` contesta por el mes corriente, y el rango lo calcula la
+  api con el día de la planta. Pedirle a la pantalla que arme el rango dejaría
+  que el browser del usuario —en otra zona horaria— pida un mes que no es el del
+  negocio.
+
+  Solo egresos, y sin los anulados: la pregunta es «en qué se gastó», no «qué
+  pasó». Para eso está el libro.
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("el acarreo aparece con su total", function() {
+    const transporte = res.getBody().find((g) => g.tipoDeEgreso === "transporte");
+    expect(transporte).to.not.equal(undefined);
+    expect(transporte.total).to.equal("50000.00");
+  });
+}

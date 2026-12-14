@@ -13,6 +13,7 @@ body:json {
   {
     "proveedorId": "{{proveedorId}}",
     "medioDePago": "efectivo",
+    "cuentaId": "{{cajaMenorId}}",
     "lineas": [
       { "botellones": 5, "cantidad": 5, "costoUnitario": "18000.00" }
     ]
@@ -25,6 +26,9 @@ docs {
   Si el `pos` no pudiera registrar lo que llegó, la compra quedaría para cuando
   el admin tenga tiempo — y mientras tanto el inventario diría menos de lo que
   hay, que es el error que hace comprar de más.
+
+  Paga de la **caja menor**, que es la que maneja en la planta. La plata de la
+  caja mayor y la de los bancos la mueve el admin.
 }
 
 tests {

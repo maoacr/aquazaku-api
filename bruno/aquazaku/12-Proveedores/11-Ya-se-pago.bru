@@ -6,6 +6,13 @@ meta {
 
 post {
   url: {{baseUrl}}/compras/{{compraVencidaId}}/pago
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMayorId}}"
+  }
 }
 
 docs {
@@ -18,6 +25,15 @@ docs {
 
   Sin pagos parciales: hoy no existe una sola compra a crédito de la cual derivar
   cómo se manejan.
+
+  :::note[Pagar es mover plata]
+  `RN-GAS-11`. Marcar pagada **no es cambiar un booleano**: es que la plata sale
+  de una cuenta. Por eso el cuerpo dice de cuál, y el egreso se escribe en el
+  libro dentro de la misma transacción que el cambio de estado.
+
+  Sin eso, el sistema podría afirmar que una compra está pagada mientras ninguna
+  cuenta bajó — y el descuadre aparecería recién al arquear la caja.
+  :::
 }
 
 tests {

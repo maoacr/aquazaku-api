@@ -1,0 +1,52 @@
+meta {
+  name: Un gasto sale de la caja menor
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/gastos/egresos
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMenorId}}",
+    "tipoDeEgreso": "transporte",
+    "monto": "50000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "concepto": "Acarreo de botellones a la planta",
+    "beneficiario": "Transportes del Valle"
+  }
+}
+
+docs {
+  El gasto de todos los días: sale plata de una cuenta, y el libro dice de cuál,
+  cuánto, cuándo y en qué.
+
+  El **tipo** no es una etiqueta decorativa: es lo que después contesta «en qué
+  se nos fue la plata este mes» sin tener que leer cien conceptos a mano.
+
+  `beneficiario` es opcional a propósito. Exigir un proveedor dado de alta para
+  pagar un acarreo llevaría a cargar como proveedor a cualquiera que cobre una
+  vez, y lo que se perdería es justo lo contrario de lo que se busca: el gasto
+  quedaría sin registrar.
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("egresoDeCajaMenorId", res.getBody().id);
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("resta del saldo", function() {
+    expect(res.getBody().efecto).to.equal("-50000.00");
+  });
+
+  test("y queda con su tipo", function() {
+    expect(res.getBody().tipoDeEgreso).to.equal("transporte");
+  });
+}

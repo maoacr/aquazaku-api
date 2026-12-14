@@ -1,0 +1,37 @@
+meta {
+  name: La cuenta con plata no se esconde
+  type: http
+  seq: 9
+}
+
+patch {
+  url: {{baseUrl}}/cuentas/{{cuentaBancoId}}/estado
+  body: json
+}
+
+body:json {
+  {
+    "activa": false
+  }
+}
+
+docs {
+  Desactivar una cuenta la saca de las pantallas, **no de la realidad**.
+
+  Si se pudiera esconder con plata adentro, el total del negocio bajaría sin un
+  movimiento que lo explique: la plata seguiría en el banco y el sistema diría
+  que no. Es la misma razón por la que un producto con stock no se desactiva.
+
+  El mensaje dice el camino: trasladar el saldo o registrar el egreso que la
+  vació.
+}
+
+tests {
+  test("responde 422", function() {
+    expect(res.getStatus()).to.equal(422);
+  });
+
+  test("es CUENTA_CON_SALDO", function() {
+    expect(res.getBody().code).to.equal("CUENTA_CON_SALDO");
+  });
+}

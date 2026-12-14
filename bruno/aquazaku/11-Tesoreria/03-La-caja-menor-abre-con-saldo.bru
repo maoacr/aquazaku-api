@@ -1,0 +1,37 @@
+meta {
+  name: La caja menor abre con saldo
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/gastos/saldo-inicial
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMenorId}}",
+    "monto": "500000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "concepto": "Saldo con el que arranca la caja menor"
+  }
+}
+
+docs {
+  La caja menor es la de los gastos chicos del día — la que el `pos` maneja en la
+  planta. Arranca igual que la mayor: con un movimiento que dice cuánto había.
+
+  De acá sale la plata de la compra que registra el `pos` en `12-Proveedores/19`.
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("queda cargado en la caja menor", function() {
+    expect(res.getBody().cuentaId).to.equal(bru.getVar("cajaMenorId"));
+    expect(res.getBody().efecto).to.equal("500000.00");
+  });
+}

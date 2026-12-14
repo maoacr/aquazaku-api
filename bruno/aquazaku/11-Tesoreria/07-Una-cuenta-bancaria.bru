@@ -1,0 +1,47 @@
+meta {
+  name: Una cuenta bancaria
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/cuentas
+  body: json
+}
+
+body:json {
+  {
+    "nombre": "Bancolombia ahorros",
+    "banco": "Bancolombia",
+    "numero": "91500012345",
+    "tipoDeCuentaBancaria": "ahorros"
+  }
+}
+
+docs {
+  Las cajas vienen con el sistema; **las cuentas bancarias se dan de alta**, y
+  por eso esta ruta existe y la de las cajas no.
+
+  El número es obligatorio porque es lo único con lo que se coteja contra el
+  extracto que manda el banco, y cotejar es para lo único que registrar una
+  cuenta bancaria sirve. Una cuenta sin número sería un nombre en un
+  desplegable.
+
+  Aquazaku **no concilia** el extracto por ahora: eso quedó explícitamente fuera
+  de alcance. Lo que sí hace es saber en qué cuenta está la plata.
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("cuentaBancoId", res.getBody().id);
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("queda como cuenta de banco y activa", function() {
+    expect(res.getBody().tipo).to.equal("banco");
+    expect(res.getBody().activa).to.equal(true);
+  });
+}

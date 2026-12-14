@@ -1,0 +1,46 @@
+meta {
+  name: Un aporte del socio entra al banco
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/gastos/ingresos
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cuentaBancoId}}",
+    "tipoDeIngreso": "aporte_socio",
+    "monto": "1200000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "concepto": "Aporte para la compra de la llenadora"
+  }
+}
+
+docs {
+  La plata que entra también se registra, y con **de dónde vino**.
+
+  Sin el tipo, el saldo subiría y el libro no podría distinguir un aporte de un
+  socio de un préstamo que hay que devolver — y son cosas distintas para el
+  negocio aunque muevan el saldo igual.
+
+  Lo que un ingreso **no** es: el recaudo de las ventas del día. Eso lo escribe
+  el cierre, no una persona.
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("ingresoDelSocioId", res.getBody().id);
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("suma al saldo del banco", function() {
+    expect(res.getBody().tipo).to.equal("ingreso");
+    expect(res.getBody().efecto).to.equal("1200000.00");
+  });
+}

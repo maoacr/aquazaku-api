@@ -1,0 +1,40 @@
+meta {
+  name: El saldo inicial no se carga dos veces
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/gastos/saldo-inicial
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMenorId}}",
+    "monto": "100000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "concepto": "Un segundo saldo inicial que no debería entrar"
+  }
+}
+
+docs {
+  Un segundo saldo inicial no es un dato de más: es plata que aparece sin que
+  nadie la haya puesto.
+
+  El saldo inicial dice «esto era lo que había cuando el libro empezó». Cargarlo
+  dos veces dejaría dos comienzos, y el saldo de la cuenta pasaría a ser la suma
+  de dos fotos del mismo momento.
+
+  Lo que entra después es un **ingreso**, que sí dice de dónde vino la plata.
+}
+
+tests {
+  test("responde 422", function() {
+    expect(res.getStatus()).to.equal(422);
+  });
+
+  test("es SALDO_INICIAL_YA_CARGADO", function() {
+    expect(res.getBody().code).to.equal("SALDO_INICIAL_YA_CARGADO");
+  });
+}

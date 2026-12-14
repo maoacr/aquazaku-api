@@ -1,0 +1,37 @@
+meta {
+  name: Y la caja no se cierra
+  type: http
+  seq: 10
+}
+
+patch {
+  url: {{baseUrl}}/cuentas/{{cajaMenorId}}/estado
+  body: json
+}
+
+body:json {
+  {
+    "activa": false
+  }
+}
+
+docs {
+  Una caja **no se abre ni se cierra**: existe siempre, como existe la planta.
+
+  Una cuenta bancaria se puede cancelar en el banco, y entonces tiene sentido
+  esconderla. La caja menor es la plata que hay en el cajón: mientras el negocio
+  opere, está. Desactivarla dejaría al `pos` sin dónde registrar lo que gasta.
+
+  Por eso el rechazo distingue el caso en vez de contestar «no se puede»: el
+  motivo es otro, y el día que alguien lo lea tiene que entender cuál.
+}
+
+tests {
+  test("responde 422", function() {
+    expect(res.getStatus()).to.equal(422);
+  });
+
+  test("es CAJA_NO_SE_DESACTIVA", function() {
+    expect(res.getBody().code).to.equal("CAJA_NO_SE_DESACTIVA");
+  });
+}

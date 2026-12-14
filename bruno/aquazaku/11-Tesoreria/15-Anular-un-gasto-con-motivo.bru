@@ -1,0 +1,45 @@
+meta {
+  name: Anular un gasto, con motivo
+  type: http
+  seq: 15
+}
+
+post {
+  url: {{baseUrl}}/gastos/movimientos/{{egresoDeCajaMenorId}}/anulacion
+  body: json
+}
+
+body:json {
+  {
+    "motivo": "El acarreo lo terminó pagando el proveedor, no la caja"
+  }
+}
+
+docs {
+  Un movimiento mal cargado **no se borra ni se corrige: se anula, y dice por
+  qué**.
+
+  Borrarlo cambiaría el saldo sin dejar la fila que lo explica — por eso la
+  aplicación ni siquiera tiene permiso de `DELETE` sobre el libro. Corregir el
+  monto en caliente sería peor: el saldo de ayer dejaría de ser reconstruible.
+
+  El efecto de un anulado pasa a `0` por columna generada, así que el saldo se
+  recalcula solo. El motivo tiene mínimo diez caracteres por la misma razón que
+  el de un ajuste de stock: «error» no le dice nada a quien lea el libro en seis
+  meses.
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("queda anulado, con su motivo", function() {
+    expect(res.getBody().anulado).to.equal(true);
+    expect(res.getBody().motivoAnulacion).to.contain("lo terminó pagando el proveedor");
+  });
+
+  test("y deja de mover plata", function() {
+    expect(res.getBody().efecto).to.equal("0.00");
+  });
+}

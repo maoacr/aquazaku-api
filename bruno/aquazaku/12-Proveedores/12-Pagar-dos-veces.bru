@@ -6,6 +6,13 @@ meta {
 
 post {
   url: {{baseUrl}}/compras/{{compraVencidaId}}/pago
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMayorId}}"
+  }
 }
 
 docs {
@@ -14,6 +21,9 @@ docs {
   Marcar pagada dos veces significa que **alguien mandó la plata dos veces**, y
   el sistema es el que tiene que frenarlo. Un «ya estaba» silencioso dejaría al
   operario convencido de que hizo el pago que en realidad duplicó.
+
+  Y ahora cuesta más que antes: el segundo pago escribiría un segundo egreso en
+  el libro, así que aceptarlo descontaría la plata dos veces de la cuenta.
 }
 
 tests {
