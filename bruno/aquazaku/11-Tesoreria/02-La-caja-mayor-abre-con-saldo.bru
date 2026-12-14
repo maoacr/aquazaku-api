@@ -1,0 +1,51 @@
+meta {
+  name: La caja mayor abre con saldo
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/gastos/saldo-inicial
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMayorId}}",
+    "monto": "2000000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "concepto": "Saldo con el que arranca la caja mayor"
+  }
+}
+
+docs {
+  `RN-GAS-02`. La plata que ya estaba **entra al libro como un movimiento**, no
+  como un número editable en la cuenta.
+
+  Si el saldo fuera una columna que se escribe, cualquier descuadre se podría
+  tapar corrigiéndola, y el libro dejaría de explicar de dónde salió cada peso.
+  Con el saldo inicial como movimiento, el saldo es siempre una **suma de
+  hechos**: `SUM(efecto)`.
+
+  De acá sale la plata con la que `12-Proveedores` paga las compras de contado.
+}
+
+script:pre-request {
+  // El día de la PLANTA. Colombia es UTC−5 fijo; `Intl` no existe en el
+  // sandbox de Bruno, así que se resta el offset a mano.
+  bru.setVar("hoyEnLaPlanta", new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10));
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("es un saldo inicial, no un ingreso", function() {
+    expect(res.getBody().tipo).to.equal("saldo_inicial");
+  });
+
+  test("y suma al saldo", function() {
+    expect(res.getBody().efecto).to.equal("2000000.00");
+  });
+}

@@ -1,0 +1,51 @@
+meta {
+  name: Las dos cajas existen
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/cuentas
+}
+
+docs {
+  `RN-GAS-01`. Las dos cajas **no se crean: ya están**.
+
+  La migración `0030` las siembra, y un índice único parcial impide que haya una
+  segunda caja menor o una segunda caja mayor activa. Es la misma forma que los
+  parámetros de alertas: el valor inicial lo pone la migración, no el primer
+  usuario que entre.
+
+  Si se crearan a mano, el sistema tendría un estado —«todavía sin cajas»— en el
+  que no se puede registrar ni un peso, y la primera pantalla de tesorería
+  tendría que saber inventarlo.
+
+  Esta petición es además la que llena las variables con las que paga el resto
+  de la colección: `12-Proveedores` descuenta de estas cuentas.
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    const menor = res.getBody().find((c) => c.tipo === "caja_menor");
+    const mayor = res.getBody().find((c) => c.tipo === "caja_mayor");
+    if (menor) bru.setVar("cajaMenorId", menor.id);
+    if (mayor) bru.setVar("cajaMayorId", mayor.id);
+  }
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("están la caja menor y la caja mayor", function() {
+    const tipos = res.getBody().map((c) => c.tipo);
+    expect(tipos).to.include("caja_menor");
+    expect(tipos).to.include("caja_mayor");
+  });
+
+  test("y arrancan en cero", function() {
+    const cajas = res.getBody().filter((c) => c.tipo !== "banco");
+    cajas.forEach((c) => expect(c.saldo).to.equal("0.00"));
+  });
+}
