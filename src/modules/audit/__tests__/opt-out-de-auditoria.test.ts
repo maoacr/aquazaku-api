@@ -150,19 +150,31 @@ const SE_AUDITAN_SOLAS: Record<string, string> = {
   /*
    * ── M17 · Gastos y tesorería ───────────────────────────────────────────────
    *
-   * TRES rutas comparten `gastos:crear` —egreso, ingreso y saldo inicial— y las
-   * tres emiten su propia fila. Lo que las distingue en la bitácora es
-   * `operacion`, igual que `compras:crear` separa la compra de su pago.
+   * Desde el tramo 2, `gastos:crear` es solo el egreso, y el ingreso y el saldo
+   * inicial comparten `gastos:registrar`, que es solo del `admin` (D1). Las dos
+   * rutas de `registrar` emiten su propia fila y las separa `operacion`, igual
+   * que `compras:crear` separa la compra de su pago.
    *
-   * Y las cuatro filas llevan `saldoResultante`, que es el dato por el que se va
-   * a leer esta bitácora: sin él dice que la plata se movió pero no contra qué
-   * saldo, y reconstruir un descuadre exige volver a sumar el libro entero
-   * hasta esa fecha.
+   * Y todas llevan `saldoResultante`, que es el dato por el que se va a leer
+   * esta bitácora: sin él dice que la plata se movió pero no contra qué saldo,
+   * y reconstruir un descuadre exige volver a sumar el libro entero hasta esa
+   * fecha.
    */
+  /* El comprobante comparte permiso con el egreso (D5): lo separa `operacion`. */
   'gastos → gastos:crear':
-    'gastos/libro.ts — emite con la cuenta, el monto, el concepto y el saldo resultante, separando egreso, ingreso y saldo inicial por `operacion`',
+    'gastos/libro.ts — emite el egreso con la cuenta, el monto, el concepto, el saldo resultante y, si se confirmó una factura repetida, la marca; gastos/comprobantes.ts emite el comprobante con su nombre, tipo, tamaño y SHA-256',
+  'gastos → gastos:registrar':
+    'gastos/libro.ts — emite el ingreso y el saldo inicial con la cuenta, el monto y el saldo resultante, separados por `operacion`',
+  /* Trasladar y anular el traslado comparten permiso: los separa `operacion`. */
+  'gastos → gastos:trasladar':
+    'gastos/traslados.ts — emite UNA fila por traslado o anulación, con las dos cuentas, el monto, la fecha y los dos saldos resultantes, en la transacción que escribe las dos patas',
   'gastos → gastos:anular':
     'gastos/libro.ts — emite con el motivo, el efecto que revirtió y el saldo resultante, en la transacción que anula',
+  /* Aprobar y rechazar comparten permiso: los separa `operacion`. */
+  'gastos → arqueos:crear':
+    'gastos/arqueos.ts — emite con la cuenta, lo contado, la foto del libro, la diferencia y el estado en que nació',
+  'gastos → arqueos:aprobar':
+    'gastos/arqueos.ts — emite la aprobación con el ajuste que escribió y el saldo resultante, o el rechazo con su nota, en la transacción que cambia el estado',
   'gastos → cuentas:crear':
     'gastos/cuentas.ts — emite con el nombre, el banco, el número y el tipo de cuenta',
   /* Activar y desactivar son la misma ruta con distinto valor: el payload dice

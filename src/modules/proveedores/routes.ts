@@ -3,6 +3,7 @@ import { ErrorDeNegocio } from '@/lib/errors'
 import { validar } from '@/lib/http'
 import { auditarSinBloquear } from '@/modules/auth/routes'
 import { requireAuth, requirePermission } from '@/modules/authz/middleware'
+import { rechazarCuentaFueraDeAlcance } from '@/modules/gastos/alcance'
 import { comprasVencidas, marcarPagada, registrarCompra } from './compras'
 import { cambiarEstado, crearProveedor, listarProveedores } from './service'
 import {
@@ -113,6 +114,10 @@ export async function proveedoresRoutes(app: FastifyInstance): Promise<void> {
       const datos = validar(esquemaDeCompra, req.body, reply)
       if (!datos) return
 
+      /* El pos paga solo desde la caja menor — D1, también acá (RN-GAS-11). */
+      const permiso = { resource: 'compras', action: 'crear' } as const
+      if (await rechazarCuentaFueraDeAlcance(req, reply, datos.cuentaId, permiso)) return reply
+
       try {
         /* La fila la escribe el servicio, dentro de su transacción — ADR-0007. */
         const resultado = await registrarCompra(datos, req.user?.id ?? null, {
@@ -164,6 +169,9 @@ export async function proveedoresRoutes(app: FastifyInstance): Promise<void> {
        */
       const datos = validar(esquemaDePagoDeCompra, req.body, reply)
       if (!datos) return
+
+      const permiso = { resource: 'compras', action: 'crear' } as const
+      if (await rechazarCuentaFueraDeAlcance(req, reply, datos.cuentaId, permiso)) return reply
 
       try {
         /* La fila la escribe el servicio, dentro de su transacción — ADR-0007. */

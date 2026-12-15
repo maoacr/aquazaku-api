@@ -63,8 +63,23 @@ const EMITE_EL_CAMBIO: Record<string, { transaccional: boolean; acciones: string
      */
     'gastos/libro.ts': {
       transaccional: true,
-      acciones: ['gastos:crear', 'gastos:anular'],
-      nota: 'el egreso, el ingreso y el saldo inicial comparten `gastos:crear` y se distinguen por `payload.operacion` —igual que `compras:crear` con el pago—; las cuatro filas llevan el saldo resultante, que es el número con el que se reconstruye un descuadre',
+      acciones: ['gastos:crear', 'gastos:registrar', 'gastos:anular'],
+      nota: 'el egreso (y el pago de compra) va bajo `gastos:crear`; el ingreso y el saldo inicial, bajo `gastos:registrar` desde el tramo 2, y se distinguen por `payload.operacion`; todas las filas llevan el saldo resultante, que es el número con el que se reconstruye un descuadre',
+    },
+    'gastos/traslados.ts': {
+      transaccional: true,
+      acciones: ['gastos:trasladar'],
+      nota: 'UNA fila por traslado y una por su anulación, no una por pata, en la transacción que escribe o anula las dos; lleva las dos cuentas, el monto, la fecha y los dos saldos resultantes',
+    },
+    'gastos/arqueos.ts': {
+      transaccional: true,
+      acciones: ['arqueos:crear', 'arqueos:aprobar'],
+      nota: 'registrar el conteo emite con lo contado, la foto del libro y la diferencia; aprobar y rechazar comparten `arqueos:aprobar` y los separa `operacion`. La aprobación escribe el ajuste del libro, el cambio de estado y la fila en UNA transacción, con el saldo resultante',
+    },
+    'gastos/comprobantes.ts': {
+      transaccional: true,
+      acciones: ['gastos:crear'],
+      nota: 'adjuntar el comprobante va bajo el permiso del egreso (D5) y lo separa `operacion: comprobante`; la fila lleva el nombre, el tipo, el tamaño y el SHA-256 —nunca los bytes— y va en la transacción del INSERT',
     },
     'gastos/cuentas.ts': {
       transaccional: true,

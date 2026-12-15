@@ -93,6 +93,9 @@ const TABLAS = [
   // M17 — `movimientos_de_dinero` sí cuelga de `users` y `proveedores`, pero
   // `cuentas_de_dinero` no cuelga de nada: sin nombrarla el CASCADE no la
   // alcanza y las cuentas bancarias de un test sobreviven al siguiente.
+  // `arqueos` y `comprobantes` cuelgan del libro y van primero (tramo 2).
+  'comprobantes',
+  'arqueos',
   'movimientos_de_dinero',
   'cuentas_de_dinero',
 

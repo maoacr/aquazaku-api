@@ -2,6 +2,8 @@ import { and, desc, eq, gte, lte, sql } from 'drizzle-orm'
 import { type Ejecutor, db, enTransaccion } from '@/db/client'
 import {
   type MovimientoDeDinero,
+  arqueos,
+  comprobantes,
   cuentasDeDinero,
   movimientosDeDinero,
   proveedores,
@@ -28,8 +30,19 @@ import { bloquearCuenta, saldoDe } from './cuentas'
  * solo el egreso lleva proveedor y factura.
  */
 
-/** Los tipos que el tramo 1 sabe escribir. Traslados y arqueos son el tramo 2. */
+/**
+ * Los tipos que estas tres puertas escriben. Los traslados tienen su propio
+ * servicio (`traslados.ts`) porque son dos filas, no una.
+ */
 type TipoEscribible = 'egreso' | 'ingreso' | 'saldo_inicial'
+
+/** Los tipos por los que se puede filtrar el libro. */
+export type TipoDelLibro =
+  | TipoEscribible
+  | 'traslado_salida'
+  | 'traslado_entrada'
+  | 'sobrante_de_arqueo'
+  | 'faltante_de_arqueo'
 
 export interface DatosDeEgreso {
   cuentaId: string
@@ -60,7 +73,54 @@ export interface DatosDeEgreso {
   /** A quién se le pagó cuando no es un proveedor del sistema. */
   beneficiario?: string
   numeroDeFactura?: string
+  /**
+   * Registrar aunque el número de factura ya esté en otro egreso sin anular —
+   * RN-GAS-20. Sin esto, la repetida vuelve con 409 y sus coincidencias.
+   */
+  confirmarFacturaRepetida?: boolean
 }
+
+/** Un egreso sin anular que ya usa el mismo número de factura. */
+export interface CoincidenciaDeFactura {
+  id: string
+  /** Para recortar por alcance en la ruta (D1); no viaja en la respuesta. */
+  cuentaId: string
+  ocurridoEl: string
+  monto: string
+  cuenta: string
+  tipoDeEgreso: string | null
+}
+
+/**
+ * La factura ya se registró en otro egreso — avisar, no bloquear (A3).
+ *
+ * Lleva las coincidencias completas; la ruta las recorta a lo que el usuario
+ * puede ver antes de responder, porque el servicio no sabe quién pregunta.
+ */
+export class FacturaRepetida extends ErrorDeNegocio {
+  constructor(readonly coincidencias: CoincidenciaDeFactura[]) {
+    super(
+      'FACTURA_REPETIDA',
+      409,
+      'ese número de factura ya está registrado en otro gasto sin anular: revise que no se esté pagando dos veces. Si es un pago distinto de la misma factura, confírmelo y se registra',
+    )
+  }
+}
+
+/**
+ * El número de factura como se compara: sin espacios y en mayúsculas, para que
+ * « fe 12 » y «FE12» sean la misma. Lo guardado no se toca — se compara así.
+ */
+export function normalizarFactura(numero: string): string {
+  return numero.replace(/\s+/g, '').toUpperCase()
+}
+
+/**
+ * La misma expresión que el índice `movimientos_dinero_por_factura_idx` (0034).
+ * `'\\s'` con la barra doble: el template de `sql` usa el texto ya procesado,
+ * y con una sola barra a Postgres le llegaría `'s'` — que borra las eses.
+ */
+const facturaNormalizadaSql = sql`upper(regexp_replace(${movimientosDeDinero.numeroDeFactura}, '\\s', '', 'g'))`
 
 export interface DatosDeIngreso {
   cuentaId: string
@@ -141,6 +201,12 @@ export async function registrarEgreso(
       )
     }
 
+    const coincidencias = await facturaYaRegistrada(tx, datos.numeroDeFactura)
+
+    if (coincidencias.length > 0 && datos.confirmarFacturaRepetida !== true) {
+      throw new FacturaRepetida(coincidencias)
+    }
+
     const movimiento = await escribir(
       tx,
       {
@@ -163,10 +229,63 @@ export async function registrarEgreso(
       cuenta: cuenta.nombre,
       /* El saldo que queda va en la fila: es lo que se concilia después. */
       saldoResultante: aMonto(saldo - centavos),
+      /*
+       * Solo cuando hubo de verdad una repetida: la marca dice que alguien vio el
+       * aviso y registró igual, y contra qué egresos — RN-GAS-20.
+       */
+      ...(coincidencias.length > 0
+        ? {
+            numeroDeFactura: movimiento.numeroDeFactura,
+            facturaRepetidaConfirmada: true,
+            coincidencias: coincidencias.map((c) => c.id),
+          }
+        : {}),
     })
 
     return movimiento
   })
+}
+
+/**
+ * Los egresos sin anular que ya usan este número de factura — RN-GAS-20.
+ *
+ * Corre con la transacción del egreso y bajo un candado por número: dos
+ * egresos con la misma factura en cuentas distintas no comparten el candado de
+ * la cuenta, y sin esto los dos pasarían la consulta sin verse.
+ */
+async function facturaYaRegistrada(
+  tx: Ejecutor,
+  numeroDeFactura: string | undefined,
+): Promise<CoincidenciaDeFactura[]> {
+  const normalizada = numeroDeFactura ? normalizarFactura(numeroDeFactura) : ''
+  if (normalizada.length === 0) return []
+
+  /* La forma de dos claves vive en otro espacio que el candado de una sola de
+   * `retornables/botellones.ts`: no se pueden pisar. 17 = M17. */
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(17, hashtext(${normalizada}))`)
+
+  const filas = await tx
+    .select({
+      id: movimientosDeDinero.id,
+      cuentaId: movimientosDeDinero.cuentaId,
+      ocurridoEl: movimientosDeDinero.ocurridoEl,
+      monto: movimientosDeDinero.monto,
+      cuenta: cuentasDeDinero.nombre,
+      tipoDeEgreso: movimientosDeDinero.tipoDeEgreso,
+    })
+    .from(movimientosDeDinero)
+    .innerJoin(cuentasDeDinero, eq(cuentasDeDinero.id, movimientosDeDinero.cuentaId))
+    .where(
+      and(
+        eq(movimientosDeDinero.tipo, 'egreso'),
+        eq(movimientosDeDinero.anulado, false),
+        sql`${movimientosDeDinero.numeroDeFactura} IS NOT NULL`,
+        sql`${facturaNormalizadaSql} = ${normalizada}`,
+      ),
+    )
+    .orderBy(desc(movimientosDeDinero.ocurridoEl), desc(movimientosDeDinero.createdAt))
+
+  return filas
 }
 
 /** Plata que entra y no es una venta del día registrada en M6. */
@@ -195,7 +314,11 @@ export async function registrarIngreso(
       registradoPor,
     )
 
-    await auditar(tx, contexto, 'gastos:crear', movimiento, {
+    /*
+     * `gastos:registrar` y no `gastos:crear`: desde el tramo 2 son permisos
+     * distintos (D1), y la fila dice el permiso que se ejerció.
+     */
+    await auditar(tx, contexto, 'gastos:registrar', movimiento, {
       operacion: 'ingreso',
       tipoDeIngreso: movimiento.tipoDeIngreso,
       cuenta: cuenta.nombre,
@@ -262,7 +385,7 @@ export async function registrarSaldoInicial(
       registradoPor,
     )
 
-    await auditar(tx, contexto, 'gastos:crear', movimiento, {
+    await auditar(tx, contexto, 'gastos:registrar', movimiento, {
       operacion: 'saldo_inicial',
       cuenta: cuenta.nombre,
       saldoResultante: aMonto(await saldoDe(datos.cuentaId, tx)),
@@ -320,13 +443,35 @@ export async function anularMovimiento(
     if (movimiento.tipo === 'traslado_salida' || movimiento.tipo === 'traslado_entrada') {
       /*
        * Anular una sola pata rompería la única cosa que hace correcto un
-       * traslado: que las dos sumen cero. Cuando exista la ruta de traslados, va
-       * a anular las dos juntas; hasta entonces, no hay cómo producirlos.
+       * traslado: que las dos sumen cero. Se anula entero, por su propia ruta
+       * (`anularTraslado`), que revierte las dos en una transacción.
+       *
+       * 409 y no 422: el pedido está bien formado y el motivo alcanza; lo que
+       * choca es el ESTADO de la fila, que pertenece a otra cosa.
        */
       throw new ErrorDeNegocio(
         'TRASLADO_NO_SE_ANULA_A_MEDIAS',
-        422,
-        'un traslado se anula completo, por las dos cuentas a la vez: anular una sola pata haría aparecer o desaparecer plata',
+        409,
+        `ese movimiento es una pata de un traslado, y un traslado se anula completo, por las dos cuentas a la vez: anular una sola pata haría aparecer o desaparecer plata. Anule el traslado entero en POST /gastos/traslados/${movimiento.trasladoId}/anulacion`,
+      )
+    }
+
+    if (movimiento.tipo === 'sobrante_de_arqueo' || movimiento.tipo === 'faltante_de_arqueo') {
+      /*
+       * El ajuste es la mitad de un hecho: el arqueo aprobado dice que el libro
+       * pasa a coincidir con lo contado. Anularlo suelto dejaría el arqueo
+       * «aprobado» con un libro que ya no lo refleja — la misma razón por la
+       * que una pata de traslado no se anula sola.
+       */
+      const [arqueo] = await tx
+        .select({ id: arqueos.id })
+        .from(arqueos)
+        .where(eq(arqueos.movimientoId, movimiento.id))
+
+      throw new ErrorDeNegocio(
+        'AJUSTE_DE_ARQUEO_NO_SE_ANULA',
+        409,
+        `ese movimiento es el ajuste del arqueo ${arqueo?.id ?? '(desconocido)'}: el arqueo aprobado dice que el libro coincide con lo contado, y anular el ajuste suelto lo contradiría. Si la caja volvió a descuadrar, registre un arqueo nuevo`,
       )
     }
 
@@ -440,7 +585,7 @@ export interface FiltrosDelLibro {
   cuentaId?: string
   desde?: string
   hasta?: string
-  tipo?: TipoEscribible
+  tipo?: TipoDelLibro
   /** Los anulados quedan fuera salvo que se los pida: no mueven plata. */
   incluirAnulados?: boolean
 }
@@ -461,6 +606,12 @@ export interface FilaDelLibro {
   /** El id de la compra que paga, si es el pago de una compra — RN-GAS-11. */
   compraRelacionada: string | null
   numeroDeFactura: string | null
+  /** Agrupa las dos patas de un traslado. `null` si no es un traslado. */
+  trasladoId: string | null
+  /** La cuenta del otro lado del traslado. `null` si no es un traslado. */
+  cuentaContraparteId: string | null
+  /** Si tiene su comprobante adjunto — RN-GAS-18. Los bytes no viajan acá. */
+  tieneComprobante: boolean
   anulado: boolean
   motivoAnulacion: string | null
   createdAt: Date
@@ -488,10 +639,13 @@ export async function listarMovimientos(filtros: FiltrosDelLibro = {}): Promise<
       m: movimientosDeDinero,
       cuenta: cuentasDeDinero.nombre,
       proveedor: proveedores.nombre,
+      /* Solo el id: `contenido` pesa hasta 5 MB por fila. */
+      comprobanteId: comprobantes.id,
     })
     .from(movimientosDeDinero)
     .innerJoin(cuentasDeDinero, eq(cuentasDeDinero.id, movimientosDeDinero.cuentaId))
     .leftJoin(proveedores, eq(proveedores.id, movimientosDeDinero.proveedorId))
+    .leftJoin(comprobantes, eq(comprobantes.movimientoId, movimientosDeDinero.id))
     .where(condiciones.length > 0 ? and(...condiciones) : undefined)
     /*
      * Por fecha del hecho, y `created_at` desempata. Sin el segundo criterio,
@@ -515,6 +669,9 @@ export async function listarMovimientos(filtros: FiltrosDelLibro = {}): Promise<
     beneficiario: f.m.beneficiario,
     compraRelacionada: f.m.compraRelacionada,
     numeroDeFactura: f.m.numeroDeFactura,
+    trasladoId: f.m.trasladoId,
+    cuentaContraparteId: f.m.cuentaContraparteId,
+    tieneComprobante: f.comprobanteId !== null,
     anulado: f.m.anulado,
     motivoAnulacion: f.m.motivoAnulacion,
     createdAt: f.m.createdAt,
@@ -533,8 +690,15 @@ export interface GastoPorTipo {
  *
  * Los anulados no entran: nunca movieron plata. Y solo los egresos, porque la
  * pregunta es «en qué se gastó», no «qué pasó» — para eso está el libro.
+ *
+ * `cuentaId` acota a una cuenta: es lo que deja al `pos` ver en qué se fue la
+ * plata de SU caja sin ver la de las demás (D1).
  */
-export async function gastosPorTipo(desde: string, hasta: string): Promise<GastoPorTipo[]> {
+export async function gastosPorTipo(
+  desde: string,
+  hasta: string,
+  cuentaId?: string,
+): Promise<GastoPorTipo[]> {
   const filas = await db
     .select({
       tipoDeEgreso: movimientosDeDinero.tipoDeEgreso,
@@ -550,6 +714,7 @@ export async function gastosPorTipo(desde: string, hasta: string): Promise<Gasto
         eq(movimientosDeDinero.anulado, false),
         gte(movimientosDeDinero.ocurridoEl, desde),
         lte(movimientosDeDinero.ocurridoEl, hasta),
+        cuentaId ? eq(movimientosDeDinero.cuentaId, cuentaId) : undefined,
       ),
     )
     .groupBy(movimientosDeDinero.tipoDeEgreso)
@@ -563,10 +728,10 @@ export async function gastosPorTipo(desde: string, hasta: string): Promise<Gasto
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Lo que las tres puertas comparten
+// Lo que las tres puertas comparten — y los traslados (`traslados.ts`)
 // ─────────────────────────────────────────────────────────────────────────────
 
-function montoValido(monto: string): number {
+export function montoValido(monto: string): number {
   const centavos = aCentavos(monto)
 
   if (centavos <= 0) {
@@ -588,7 +753,7 @@ function montoValido(monto: string): number {
  * contra la fecha del servidor rechazaría un gasto de hoy por «futuro». Es el
  * mismo bug que `lib/dia.ts` documenta para los reportes.
  */
-function fechaNoFutura(ocurridoEl: string): void {
+export function fechaNoFutura(ocurridoEl: string): void {
   const hoy = hoyEnLaPlanta()
 
   if (ocurridoEl > hoy) {
@@ -635,7 +800,7 @@ async function escribir(
 async function auditar(
   tx: Ejecutor,
   contexto: ContextoDeAuditoria,
-  action: 'gastos:crear' | 'gastos:anular',
+  action: 'gastos:crear' | 'gastos:registrar' | 'gastos:anular',
   movimiento: MovimientoDeDinero,
   extra: Record<string, unknown>,
 ): Promise<void> {

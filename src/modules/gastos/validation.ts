@@ -66,6 +66,23 @@ export const esquemaDeEgreso = z.object({
   proveedorId: z.string().uuid().optional(),
   beneficiario: z.string().trim().min(1).optional(),
   numeroDeFactura: z.string().trim().min(1).optional(),
+  /* Registrar aunque la factura ya esté en otro egreso sin anular — RN-GAS-20. */
+  confirmarFacturaRepetida: z.boolean().optional(),
+})
+
+/*
+ * Comprobante — D5. JSON con el archivo en base64 (sin dependencias nuevas).
+ * Que el tipo esté permitido, que los bytes sean de ese tipo y el tamaño lo
+ * decide el servicio, con su código de error: acá solo la forma.
+ */
+export const esquemaDeComprobante = z.object({
+  nombre: z.string().trim().min(1, 'el nombre del archivo es lo que se ve al descargarlo').max(255),
+  tipoMime: z.string().trim().min(1),
+  contenidoBase64: z
+    .string()
+    .min(1, 'el archivo viene vacío')
+    .regex(/^[A-Za-z0-9+/]*={0,2}$/, 'el contenido va en base64')
+    .refine((s) => s.length % 4 === 0, 'el contenido va en base64'),
 })
 
 export const esquemaDeIngreso = z.object({
@@ -78,6 +95,19 @@ export const esquemaDeIngreso = z.object({
 
 export const esquemaDeSaldoInicial = z.object({
   cuentaId: z.string().uuid(),
+  monto: dinero,
+  ocurridoEl: fecha,
+  concepto,
+})
+
+/*
+ * Que origen y destino sean distintos, que existan y estén activas y que el
+ * origen tenga saldo lo decide el servicio: son reglas del negocio, con su
+ * código de error, no forma del pedido.
+ */
+export const esquemaDeTraslado = z.object({
+  cuentaOrigenId: z.string().uuid(),
+  cuentaDestinoId: z.string().uuid(),
   monto: dinero,
   ocurridoEl: fecha,
   concepto,
@@ -96,6 +126,34 @@ export const esquemaDeCuentaBancaria = z.object({
 })
 
 export const esquemaDeEstadoDeCuenta = z.object({ activa: z.boolean() })
+
+/*
+ * Arqueo — D4. `contado` puede ser cero: una caja que se contó vacía es un
+ * conteo válido. Que el motivo sea obligatorio depende de la diferencia contra
+ * el libro, y eso solo lo sabe el servicio.
+ */
+export const esquemaDeArqueo = z.object({
+  cuentaId: z.string().uuid(),
+  contado: dinero,
+  ocurridoEl: fecha,
+  motivo: z.string().trim().optional(),
+})
+
+export const esquemaDeAprobacionDeArqueo = z.object({
+  nota: z.string().trim().min(1).optional(),
+})
+
+export const esquemaDeRechazoDeArqueo = z.object({
+  nota: z
+    .string()
+    .trim()
+    .min(
+      LARGO_MINIMO_MOTIVO,
+      `rechazar deja la diferencia sin ajustar: la nota explica por qué, al menos ${LARGO_MINIMO_MOTIVO} caracteres`,
+    ),
+})
+
+export const ESTADOS_DE_ARQUEO = ['cuadrado', 'pendiente', 'aprobado', 'rechazado'] as const
 
 export const esquemaDeAnulacion = z.object({
   motivo: z
