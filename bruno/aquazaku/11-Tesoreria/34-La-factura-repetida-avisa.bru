@@ -1,0 +1,55 @@
+meta {
+  name: La factura repetida avisa
+  type: http
+  seq: 34
+}
+
+post {
+  url: {{baseUrl}}/gastos/egresos
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMenorId}}",
+    "tipoDeEgreso": "repuesto",
+    "monto": "10000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "concepto": "El mismo empaque, cargado otra vez por error",
+    "numeroDeFactura": " fe-2026 -0458 "
+  }
+}
+
+docs {
+  `RN-GAS-20`. Un número de factura ya usado en otro gasto vivo **avisa y
+  muestra con cuál choca** — y se puede confirmar.
+
+  Bloquear sería peor que no avisar: un proveedor que repite número de factura
+  es un error del proveedor, y la consecuencia de bloquear es que el gasto real
+  se quede sin registrar. Lo que el sistema tiene que evitar es que alguien
+  **pague dos veces sin darse cuenta**, no que registre.
+
+  El número se compara normalizado: **sin espacios y en mayúsculas**. Por eso
+  ` fe-2026 -0458 ` choca con `FE-2026-0458` — alguien que lo tipea con espacios
+  de más y en minúscula igual recibe el aviso.
+
+  Lo que la normalización NO hace es sacar los guiones: `FE20260458` sería otra
+  factura. Quitarlos haría que `FE-1` y `F-E1` fueran la misma, y el aviso
+  empezaría a saltar donde no corresponde — un aviso que grita de más se
+  convierte en un aviso que nadie lee.
+}
+
+tests {
+  test("responde 409", function() {
+    expect(res.getStatus()).to.equal(409);
+  });
+
+  test("es FACTURA_REPETIDA", function() {
+    expect(res.getBody().code).to.equal("FACTURA_REPETIDA");
+  });
+
+  test("y dice con cuál choca, para poder revisarlo", function() {
+    expect(res.getBody().coincidencias).to.have.lengthOf(1);
+    expect(res.getBody().coincidencias[0].id).to.equal(bru.getVar("gastoConFacturaId"));
+  });
+}

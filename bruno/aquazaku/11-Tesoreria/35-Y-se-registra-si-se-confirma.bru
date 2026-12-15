@@ -1,0 +1,41 @@
+meta {
+  name: Y se registra si se confirma
+  type: http
+  seq: 35
+}
+
+post {
+  url: {{baseUrl}}/gastos/egresos
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMenorId}}",
+    "tipoDeEgreso": "repuesto",
+    "monto": "10000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "concepto": "Segundo empaque, misma factura del proveedor",
+    "numeroDeFactura": "FE-2026-0458",
+    "confirmarFacturaRepetida": true
+  }
+}
+
+docs {
+  La otra mitad de `RN-GAS-20`: el aviso se puede confirmar, y entonces entra.
+
+  Lo que distingue a esto de no haber avisado nunca es que **la confirmación
+  queda en la auditoría**. Si mañana aparece un pago duplicado, el libro dice
+  quién vio la advertencia y decidió seguir — que es exactamente la pregunta que
+  alguien va a hacer.
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("y queda registrado con su número", function() {
+    expect(res.getBody().numeroDeFactura).to.equal("FE-2026-0458");
+  });
+}

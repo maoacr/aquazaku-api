@@ -1,0 +1,68 @@
+meta {
+  name: Trasladar de la caja mayor a la menor
+  type: http
+  seq: 17
+}
+
+post {
+  url: {{baseUrl}}/gastos/traslados
+  body: json
+}
+
+body:json {
+  {
+    "cuentaOrigenId": "{{cajaMayorId}}",
+    "cuentaDestinoId": "{{cajaMenorId}}",
+    "monto": "300000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "concepto": "Reponer la caja menor para los gastos de la semana"
+  }
+}
+
+docs {
+  `RN-GAS-12`. Un traslado escribe **las dos patas en la misma transacción**.
+
+  La plata no desaparece de una cuenta para aparecer en otra en dos pasos: sale
+  y entra en el mismo acto. Si fueran dos movimientos sueltos, cualquier falla
+  entre uno y otro dejaría plata que salió y no llegó — y el libro diría que el
+  negocio tiene menos de lo que tiene.
+
+  Las dos filas comparten `trasladoId` y cada una apunta a la contraparte, que
+  es lo que después permite mostrarlas como una sola operación y anularlas
+  juntas.
+
+  :::note[Las dos cuentas se bloquean en orden de id]
+  Bloquear primero el origen y después el destino deja la puerta abierta al
+  deadlock clásico: un traslado mayor→menor y otro menor→mayor a la vez, cada
+  uno con una fila y esperando la otra. Pedir los candados siempre en la misma
+  secuencia hace que el segundo simplemente espere.
+  :::
+}
+
+script:post-response {
+  if (res.getStatus() === 201) {
+    bru.setVar("trasladoId", res.getBody().trasladoId);
+    bru.setVar("pataDeSalidaId", res.getBody().salida.id);
+  }
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("sale de la mayor y entra en la menor", function() {
+    expect(res.getBody().salida.cuentaId).to.equal(bru.getVar("cajaMayorId"));
+    expect(res.getBody().entrada.cuentaId).to.equal(bru.getVar("cajaMenorId"));
+  });
+
+  test("las dos patas son del mismo traslado", function() {
+    expect(res.getBody().salida.trasladoId).to.equal(res.getBody().trasladoId);
+    expect(res.getBody().entrada.trasladoId).to.equal(res.getBody().trasladoId);
+  });
+
+  test("y el neto es cero: una resta lo que la otra suma", function() {
+    expect(res.getBody().salida.efecto).to.equal("-300000.00");
+    expect(res.getBody().entrada.efecto).to.equal("300000.00");
+  });
+}

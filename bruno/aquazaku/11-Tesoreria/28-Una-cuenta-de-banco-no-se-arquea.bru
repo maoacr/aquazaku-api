@@ -1,0 +1,37 @@
+meta {
+  name: Una cuenta de banco no se arquea
+  type: http
+  seq: 28
+}
+
+post {
+  url: {{baseUrl}}/arqueos
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cuentaBancoId}}",
+    "contado": "1200000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}"
+  }
+}
+
+docs {
+  Arquear es **contar la plata física**. Una cuenta de banco no se cuenta: se
+  concilia contra el extracto, que es otra operación y hoy está fuera de
+  alcance.
+
+  Aceptar un arqueo de banco daría la sensación de haber controlado algo cuando
+  lo único que se hizo fue copiar un número de la pantalla del banco.
+}
+
+tests {
+  test("responde 422", function() {
+    expect(res.getStatus()).to.equal(422);
+  });
+
+  test("es ARQUEO_SOLO_DE_CAJAS", function() {
+    expect(res.getBody().code).to.equal("ARQUEO_SOLO_DE_CAJAS");
+  });
+}

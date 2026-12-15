@@ -1,0 +1,45 @@
+meta {
+  name: Un gasto con su número de factura
+  type: http
+  seq: 29
+}
+
+post {
+  url: {{baseUrl}}/gastos/egresos
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMenorId}}",
+    "tipoDeEgreso": "repuesto",
+    "monto": "10000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "concepto": "Empaque para la bomba de la planta",
+    "beneficiario": "Ferretería La 50",
+    "numeroDeFactura": "FE-2026-0458"
+  }
+}
+
+docs {
+  El gasto al que se le va a adjuntar el soporte, y el que después va a chocar
+  con una factura repetida.
+
+  `numeroDeFactura` es opcional en el esquema a propósito: exigirlo dejaría sin
+  registrar el gasto que no la tiene —y es justo cuando la caja descuadra—. Pero
+  cuando está, el sistema lo usa.
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("gastoConFacturaId", res.getBody().id);
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("guarda el número tal como se escribió", function() {
+    expect(res.getBody().numeroDeFactura).to.equal("FE-2026-0458");
+  });
+}

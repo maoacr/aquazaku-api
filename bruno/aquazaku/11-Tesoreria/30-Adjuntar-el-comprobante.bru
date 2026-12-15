@@ -1,0 +1,49 @@
+meta {
+  name: Adjuntar el comprobante
+  type: http
+  seq: 30
+}
+
+post {
+  url: {{baseUrl}}/gastos/movimientos/{{gastoConFacturaId}}/comprobante
+  body: json
+}
+
+body:json {
+  {
+    "nombre": "factura-ferreteria.png",
+    "tipoMime": "image/png",
+    "contenidoBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+  }
+}
+
+docs {
+  `RN-GAS-18`. El soporte del gasto vive **en la base**, no en un disco ni en un
+  bucket.
+
+  Un archivo en el sistema de archivos del servidor se pierde en el próximo
+  despliegue, y uno en un bucket agrega un servicio más que puede estar caído
+  cuando alguien necesita el papel. En la base, el comprobante viaja con el
+  respaldo y se restaura con él.
+
+  Uno por movimiento, e inmutable: si el gasto se anula, el comprobante queda —
+  es la prueba de lo que pasó, no un adorno del estado actual.
+
+  La respuesta no devuelve los bytes: devuelve el nombre, el tipo, el tamaño y
+  el `sha256`, que es con lo que se verifica que el archivo no cambió.
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("queda enlazado al movimiento, con su tipo", function() {
+    expect(res.getBody().movimientoId).to.equal(bru.getVar("gastoConFacturaId"));
+    expect(res.getBody().tipoMime).to.equal("image/png");
+  });
+
+  test("y con su huella, para saber que no cambió", function() {
+    expect(res.getBody().sha256).to.have.lengthOf(64);
+  });
+}

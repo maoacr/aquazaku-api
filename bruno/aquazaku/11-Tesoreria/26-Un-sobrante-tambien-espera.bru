@@ -1,0 +1,43 @@
+meta {
+  name: Un sobrante también espera
+  type: http
+  seq: 26
+}
+
+post {
+  url: {{baseUrl}}/arqueos
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMayorId}}",
+    "contado": "2010000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "motivo": "sobran diez mil que no corresponden a ningún ingreso"
+  }
+}
+
+docs {
+  La simetría que hace que el arqueo sirva: **sobrar también es descuadrar**.
+
+  Un sobrante parece buena noticia y por eso es tentador dejarlo entrar solo.
+  Pero plata que aparece sin movimiento que la explique es tan grave como plata
+  que falta: significa que algo no se registró. El admin es quien decide qué
+  fue.
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("arqueoSobranteId", res.getBody().id);
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("queda pendiente, con diferencia positiva", function() {
+    expect(res.getBody().estado).to.equal("pendiente");
+    expect(res.getBody().diferencia).to.equal("10000.00");
+  });
+}

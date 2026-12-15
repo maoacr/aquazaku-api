@@ -1,0 +1,37 @@
+meta {
+  name: Una pata sola no se anula
+  type: http
+  seq: 19
+}
+
+post {
+  url: {{baseUrl}}/gastos/movimientos/{{pataDeSalidaId}}/anulacion
+  body: json
+}
+
+body:json {
+  {
+    "motivo": "probar que media anulación no pasa"
+  }
+}
+
+docs {
+  `RN-GAS-13`. La ruta que anula un movimiento cualquiera **rechaza las patas de
+  un traslado**.
+
+  Anular solo la salida dejaría plata que volvió al origen y además sigue en el
+  destino: el negocio tendría, en el libro, más plata de la que tiene. Anular
+  solo la entrada, al revés.
+
+  El mensaje dice el camino: se anula el traslado entero, por su propia ruta.
+}
+
+tests {
+  test("responde 409", function() {
+    expect(res.getStatus()).to.equal(409);
+  });
+
+  test("es TRASLADO_NO_SE_ANULA_A_MEDIAS", function() {
+    expect(res.getBody().code).to.equal("TRASLADO_NO_SE_ANULA_A_MEDIAS");
+  });
+}
