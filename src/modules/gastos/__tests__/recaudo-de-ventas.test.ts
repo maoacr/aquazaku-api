@@ -4,9 +4,12 @@ import { db } from '@/db/client'
 import { cuentasDeDinero, movimientosDeDinero, productos } from '@/db/schema'
 import { crearLoteConEntrada } from '@/modules/stock/service'
 import { anularVenta } from '@/modules/ventas/anulacion'
+import { registrarCobro } from '@/modules/ventas/cobros'
+import { corregirVenta } from '@/modules/ventas/correccion'
+import { clientes } from '@/db/schema'
 import { registrarVenta } from '@/modules/ventas/venta'
 import { resetDb } from '@/test/db'
-import { CONTEXTO_DE_PRUEBA, crearUsuario } from '@/test/fixtures'
+import { CONTEXTO_DE_PRUEBA, crearUsuario, direccionDe } from '@/test/fixtures'
 import { haceDias } from '@/test/dia'
 
 /**
@@ -224,5 +227,111 @@ describe('anular la venta devuelve la plata', () => {
       )
 
     expect(vivos).toHaveLength(0)
+  })
+})
+
+/**
+ * El segundo puente, y el que vuelve útil al primero.
+ *
+ * Sin esto, cobrar un crédito bajaría la cartera y la plata no aparecería en
+ * ninguna cuenta: el cliente dejaría de deber y el negocio no tendría dónde
+ * contar ese peso. Sería peor que no haber construido nada.
+ */
+describe('el abono de un crédito también entra al libro', () => {
+  const unCliente = async () => {
+    const [cliente] = await db
+      .insert(clientes)
+      .values({
+        nombreLibre: 'Paula Caja',
+        tipoDocumento: 'CC',
+        numeroDocumento: '1020304050',
+        /*
+         * Sin crédito habilitado no se le vende a crédito, y la base exige que
+         * un cliente con crédito esté verificado:
+         * `clientes_credito_exige_verificacion`.
+         */
+        verificacionEstado: 'verificado',
+        verificadoEn: new Date(),
+        verificacionMetodo: 'admin_oficial',
+        creditoHabilitado: true,
+        creditoLimite: '500000.00',
+      })
+      .returning()
+
+    return cliente!
+  }
+
+  /** Deja al cliente debiendo: una venta a crédito necesita cliente Y dirección. */
+  const deberUnaVenta = async (clienteId: string) =>
+    vender({
+      medioDePago: 'credito',
+      clienteId,
+      direccionId: await direccionDe(clienteId),
+    })
+
+  it('el efectivo del abono cae en la caja menor', async () => {
+    const cliente = await unCliente()
+    await deberUnaVenta(cliente.id)
+
+    const { cobro } = await registrarCobro(
+      { clienteId: cliente.id, monto: '5000.00', medioDePago: 'efectivo' },
+      null,
+      CONTEXTO_DE_PRUEBA,
+    )
+
+    const [recaudo] = await db
+      .select()
+      .from(movimientosDeDinero)
+      .where(eq(movimientosDeDinero.cobroRelacionado, cobro.id))
+
+    expect(recaudo!.cuentaId).toBe(cajaMenorId)
+    expect(recaudo!.tipoDeIngreso).toBe('recaudo_de_ventas')
+    expect(recaudo!.monto).toBe('5000.00')
+  })
+
+  it('la transferencia sin cuenta se rechaza', async () => {
+    const cliente = await unCliente()
+    await deberUnaVenta(cliente.id)
+
+    await expect(
+      registrarCobro(
+        { clienteId: cliente.id, monto: '5000.00', medioDePago: 'transferencia' },
+        null,
+        CONTEXTO_DE_PRUEBA,
+      ),
+    ).rejects.toThrow(/extracto/)
+  })
+})
+
+/**
+ * Corregir no es editar: anula la venta vieja y registra una nueva. La plata
+ * tiene que seguir el mismo camino, o la corrección de un tipeo movería el
+ * saldo de una cuenta sin que nadie lo haya pedido.
+ */
+describe('corregir una venta mueve su recaudo', () => {
+  it('el recaudo viejo queda anulado y la venta nueva escribe el suyo', async () => {
+    const admin = await crearUsuario({ roles: ['admin'] })
+    const { venta } = await vender()
+    const viejo = await recaudoDe(venta.id)
+
+    const { venta: nueva } = await corregirVenta(
+      venta.id,
+      {
+        motivo: 'se cargaron dos botellones y fueron tres',
+        items: [{ productoId: botellonId, cantidad: 3 }],
+        medioDePago: 'efectivo',
+        hoy: haceDias(0),
+      } as never,
+      { id: admin.id, roles: admin.roles } as never,
+      CONTEXTO_DE_PRUEBA,
+    )
+
+    expect((await recaudoDe(venta.id))!.anulado).toBe(true)
+
+    const recaudoNuevo = await recaudoDe(nueva.id)
+
+    expect(recaudoNuevo!.anulado).toBe(false)
+    expect(recaudoNuevo!.monto).toBe(nueva.total)
+    expect(recaudoNuevo!.id).not.toBe(viejo!.id)
   })
 })

@@ -536,7 +536,13 @@ export async function ventasRoutes(app: FastifyInstance): Promise<void> {
       if (!datos) return
 
       try {
-        const resultado = await registrarCobro(datos, req.user?.id ?? null)
+        const resultado = await registrarCobro(datos, req.user?.id ?? null, {
+          userId: req.user?.id ?? null,
+          rolEjercido: req.user?.roles ?? [],
+          requestId: String(req.id),
+          ip: req.ip,
+          userAgent: req.headers['user-agent'],
+        })
 
         /*
          * ── La bitácora de un cobro dice de cuánto fue ───────────────────────
