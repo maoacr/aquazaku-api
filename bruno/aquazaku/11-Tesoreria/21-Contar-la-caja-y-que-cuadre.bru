@@ -12,9 +12,19 @@ post {
 body:json {
   {
     "cuentaId": "{{cajaMenorId}}",
-    "contado": "500000.00",
+    "contado": "{{contadoQueCuadra}}",
     "ocurridoEl": "{{hoyEnLaPlanta}}"
   }
+}
+
+script:pre-request {
+  // El cajón tiene lo que dejaron las ventas de `09-Ventas` MÁS el saldo
+  // inicial que se cargó en `02`. Escribir un número fijo acá ataría este
+  // pedido a cuántas ventas hubo antes — y ese número no es asunto suyo.
+  bru.setVar(
+    "contadoQueCuadra",
+    (Number(bru.getVar("cajaMenorSaldoPrevio")) + 500000).toFixed(2),
+  );
 }
 
 docs {
@@ -25,8 +35,11 @@ docs {
   día y cuánto decía el libro en ese momento — la foto del saldo se guarda,
   porque el libro sigue cambiando después.
 
-  El traslado de los pedidos anteriores se anuló, así que la caja menor volvió a
-  sus 500.000 iniciales.
+  Lo contado sale de un cálculo y no de un número escrito a mano: el cajón tiene
+  el saldo inicial MÁS lo que dejaron las ventas en efectivo de `09-Ventas`,
+  porque desde `RN-GAS-10` esa plata entra al libro en el mismo acto de vender.
+
+  El traslado de los pedidos anteriores se anuló, así que no cuenta.
 }
 
 tests {
@@ -41,6 +54,6 @@ tests {
   });
 
   test("guarda el saldo del libro al momento de contar", function() {
-    expect(res.getBody().saldoDelLibro).to.equal("500000.00");
+    expect(res.getBody().saldoDelLibro).to.equal(bru.getVar("contadoQueCuadra"));
   });
 }

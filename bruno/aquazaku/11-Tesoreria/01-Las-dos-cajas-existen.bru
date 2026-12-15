@@ -28,7 +28,12 @@ script:post-response {
   if (res.getStatus() === 200) {
     const menor = res.getBody().find((c) => c.tipo === "caja_menor");
     const mayor = res.getBody().find((c) => c.tipo === "caja_mayor");
-    if (menor) bru.setVar("cajaMenorId", menor.id);
+    if (menor) {
+      bru.setVar("cajaMenorId", menor.id);
+      // Lo que las ventas de `09-Ventas` ya dejaron en el cajón. Los pedidos
+      // que cuentan la caja parten de acá: ese saldo es un hecho, no un error.
+      bru.setVar("cajaMenorSaldoPrevio", menor.saldo);
+    }
     if (mayor) bru.setVar("cajaMayorId", mayor.id);
   }
 }
@@ -44,8 +49,21 @@ tests {
     expect(tipos).to.include("caja_mayor");
   });
 
-  test("y arrancan en cero", function() {
-    const cajas = res.getBody().filter((c) => c.tipo !== "banco");
-    cajas.forEach((c) => expect(c.saldo).to.equal("0.00"));
+  /*
+   * La caja menor NO arranca en cero, y eso es lo correcto: desde RN-GAS-10 la
+   * plata de una venta en efectivo entra al libro en el mismo acto, y
+   * `09-Ventas` ya vendió. Lo que se afirma es la relación —el cajón tiene lo
+   * que esas ventas dejaron—, no un número fijo.
+   *
+   * La caja mayor sí sigue en cero: ninguna venta entra ahí.
+   */
+  test("la caja menor ya trae lo que entró por ventas", function() {
+    const menor = res.getBody().find((c) => c.tipo === "caja_menor");
+    expect(Number(menor.saldo)).to.be.above(0);
+  });
+
+  test("y la caja mayor sigue en cero: ahí no cae ninguna venta", function() {
+    const mayor = res.getBody().find((c) => c.tipo === "caja_mayor");
+    expect(mayor.saldo).to.equal("0.00");
   });
 }

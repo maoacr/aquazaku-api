@@ -1,0 +1,42 @@
+meta {
+  name: Con efectivo no se elige cuenta
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/ventas
+  body: json
+}
+
+body:json {
+  {
+    "medioDePago": "efectivo",
+    "canal": "mostrador",
+    "cuentaId": "{{cuentaBancoId}}",
+    "items": [
+      { "productoId": "{{ventasProductoId}}", "cantidad": 1 }
+    ]
+  }
+}
+
+docs {
+  El efectivo cae en la caja menor, que es el cajón: no hay nada que elegir.
+
+  Se rechaza en vez de ignorarse. Aceptar un dato que no se va a usar le enseña
+  a quien integra que el formulario miente sobre lo que hace — y el día que
+  alguien mande la cuenta equivocada creyendo que importa, no se va a enterar.
+
+  Pedirla igual sería además un desplegable de una sola opción que el `pos`
+  atraviesa cien veces al día.
+}
+
+tests {
+  test("responde 422", function() {
+    expect(res.getStatus()).to.equal(422);
+  });
+
+  test("es CUENTA_SIN_PAGO", function() {
+    expect(res.getBody().code).to.equal("CUENTA_SIN_PAGO");
+  });
+}
