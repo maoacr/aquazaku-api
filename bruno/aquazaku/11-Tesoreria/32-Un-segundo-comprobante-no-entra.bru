@@ -1,0 +1,36 @@
+meta {
+  name: Un segundo comprobante no entra
+  type: http
+  seq: 32
+}
+
+post {
+  url: {{baseUrl}}/gastos/movimientos/{{gastoConFacturaId}}/comprobante
+  body: json
+}
+
+body:json {
+  {
+    "nombre": "otra-factura.png",
+    "tipoMime": "image/png",
+    "contenidoBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+  }
+}
+
+docs {
+  Uno por movimiento. Reemplazar el comprobante sería editar la prueba, y el
+  libro no deja editar ni los movimientos.
+
+  Si el soporte correcto es otro, lo que cambia es el gasto: se anula con motivo
+  y se registra de nuevo con su comprobante. Queda el rastro de los dos.
+}
+
+tests {
+  test("responde 409", function() {
+    expect(res.getStatus()).to.equal(409);
+  });
+
+  test("es COMPROBANTE_YA_ADJUNTO", function() {
+    expect(res.getBody().code).to.equal("COMPROBANTE_YA_ADJUNTO");
+  });
+}

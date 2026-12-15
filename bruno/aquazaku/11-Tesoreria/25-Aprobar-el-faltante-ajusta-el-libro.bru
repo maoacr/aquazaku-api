@@ -1,0 +1,48 @@
+meta {
+  name: Aprobar el faltante ajusta el libro
+  type: http
+  seq: 25
+}
+
+post {
+  url: {{baseUrl}}/arqueos/{{arqueoFaltanteId}}/aprobacion
+  body: json
+}
+
+body:json {
+  {
+    "nota": "se confirmó con el POS: el faltante es real"
+  }
+}
+
+docs {
+  `RN-GAS-17`. Recién al aprobar se escribe el ajuste, y se escribe **en la
+  misma transacción** que el cambio de estado.
+
+  El movimiento es un `faltante_de_arqueo` por el valor absoluto de la
+  diferencia, fechado el día en que se contó y no el día en que se aprobó: el
+  descuadre ocurrió cuando ocurrió.
+
+  Separarlo en dos pasos —cambiar el estado y después ajustar— dejaría la puerta
+  a un arqueo aprobado sin su movimiento, que es exactamente el estado que nadie
+  podría explicar después.
+
+  :::caution[Un faltante que dejaría la caja en negativo se rechaza]
+  `RN-GAS-03` no tiene excepciones, ni siquiera para un ajuste de arqueo.
+  :::
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("queda aprobado y con su ajuste enlazado", function() {
+    expect(res.getBody().estado).to.equal("aprobado");
+    expect(res.getBody().movimientoId).to.not.equal(null);
+  });
+
+  test("y dice quién resolvió", function() {
+    expect(res.getBody().resueltoEl).to.not.equal(null);
+  });
+}

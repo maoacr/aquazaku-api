@@ -1,0 +1,39 @@
+meta {
+  name: Un traslado a la misma cuenta
+  type: http
+  seq: 18
+}
+
+post {
+  url: {{baseUrl}}/gastos/traslados
+  body: json
+}
+
+body:json {
+  {
+    "cuentaOrigenId": "{{cajaMenorId}}",
+    "cuentaDestinoId": "{{cajaMenorId}}",
+    "monto": "50000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "concepto": "Un traslado que no mueve nada"
+  }
+}
+
+docs {
+  No mueve plata: escribe dos filas que se anulan entre sí.
+
+  El saldo quedaría idéntico y el libro tendría dos movimientos que no
+  explican nada. Se rechaza en vez de aceptarse en silencio porque casi siempre
+  es un desplegable mal elegido, y el operario merece enterarse ahora y no
+  cuando revise el libro.
+}
+
+tests {
+  test("responde 422", function() {
+    expect(res.getStatus()).to.equal(422);
+  });
+
+  test("es TRASLADO_A_LA_MISMA_CUENTA", function() {
+    expect(res.getBody().code).to.equal("TRASLADO_A_LA_MISMA_CUENTA");
+  });
+}

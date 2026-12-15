@@ -1,0 +1,36 @@
+meta {
+  name: Rechazar deja el libro como estaba
+  type: http
+  seq: 27
+}
+
+post {
+  url: {{baseUrl}}/arqueos/{{arqueoSobranteId}}/rechazo
+  body: json
+}
+
+body:json {
+  {
+    "nota": "el conteo estaba mal: se contaron dos veces los billetes de veinte"
+  }
+}
+
+docs {
+  Rechazar no es ignorar: el arqueo queda registrado como rechazado, con la nota
+  que explica por qué.
+
+  El libro no se mueve, y esa es toda la diferencia con aprobar. La nota tiene
+  mínimo de largo por la misma razón que el motivo de una anulación: «no» no le
+  dice nada a quien lea esto dentro de seis meses.
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("queda rechazado y sin movimiento", function() {
+    expect(res.getBody().estado).to.equal("rechazado");
+    expect(res.getBody().movimientoId).to.equal(null);
+  });
+}

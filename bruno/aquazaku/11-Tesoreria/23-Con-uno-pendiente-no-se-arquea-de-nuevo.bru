@@ -1,0 +1,38 @@
+meta {
+  name: Con uno pendiente no se arquea de nuevo
+  type: http
+  seq: 23
+}
+
+post {
+  url: {{baseUrl}}/arqueos
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMenorId}}",
+    "contado": "470000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "motivo": "un segundo conteo mientras el primero espera"
+  }
+}
+
+docs {
+  Dos arqueos pendientes sobre la misma caja serían dos fotos del mismo saldo
+  esperando aprobación, y aprobar las dos ajustaría el libro dos veces por un
+  descuadre que ocurrió una.
+
+  Un índice único parcial lo impide en la base, no solo en el servicio: la regla
+  vale aunque dos personas cuenten a la vez.
+}
+
+tests {
+  test("responde 409", function() {
+    expect(res.getStatus()).to.equal(409);
+  });
+
+  test("es ARQUEO_PENDIENTE", function() {
+    expect(res.getBody().code).to.equal("ARQUEO_PENDIENTE");
+  });
+}

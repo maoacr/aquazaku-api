@@ -1,0 +1,37 @@
+meta {
+  name: Los arqueos de la caja
+  type: http
+  seq: 24
+}
+
+get {
+  url: {{baseUrl}}/arqueos?cuentaId={{cajaMenorId}}
+}
+
+params:query {
+  cuentaId: {{cajaMenorId}}
+}
+
+docs {
+  La lista con **quién contó** y, cuando ya se resolvió, quién resolvió.
+
+  Los nombres vienen resueltos desde la api y no como ids: un arqueo es un acto
+  de una persona, y la pantalla que lo muestra no tiene por qué ir a buscar a
+  quién corresponde cada uuid.
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("están el que cuadró y el que quedó pendiente", function() {
+    const estados = res.getBody().map((a) => a.estado);
+    expect(estados).to.include("cuadrado");
+    expect(estados).to.include("pendiente");
+  });
+
+  test("y cada uno dice quién contó, por nombre", function() {
+    res.getBody().forEach((a) => expect(a.contadoPorNombre).to.be.a("string"));
+  });
+}

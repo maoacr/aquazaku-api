@@ -1,0 +1,46 @@
+meta {
+  name: Arquear la caja, y que cuadre
+  type: http
+  seq: 21
+}
+
+post {
+  url: {{baseUrl}}/arqueos
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMenorId}}",
+    "contado": "500000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}"
+  }
+}
+
+docs {
+  `RN-GAS-15`. Contar la caja física y compararla contra el libro.
+
+  Un arqueo que cuadra **no escribe nada en el libro**, y eso es a propósito: no
+  pasó nada que mover. Lo que sí deja es la constancia de que alguien contó, qué
+  día y cuánto decía el libro en ese momento — la foto del saldo se guarda,
+  porque el libro sigue cambiando después.
+
+  El traslado de los pedidos anteriores se anuló, así que la caja menor volvió a
+  sus 500.000 iniciales.
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("cuadra, y por eso no hay nada que ajustar", function() {
+    expect(res.getBody().estado).to.equal("cuadrado");
+    expect(res.getBody().diferencia).to.equal("0.00");
+    expect(res.getBody().movimientoId).to.equal(null);
+  });
+
+  test("guarda el saldo del libro al momento de contar", function() {
+    expect(res.getBody().saldoDelLibro).to.equal("500000.00");
+  });
+}

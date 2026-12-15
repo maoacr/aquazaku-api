@@ -1,0 +1,51 @@
+meta {
+  name: Un faltante espera al admin
+  type: http
+  seq: 22
+}
+
+post {
+  url: {{baseUrl}}/arqueos
+  body: json
+}
+
+body:json {
+  {
+    "cuentaId": "{{cajaMenorId}}",
+    "contado": "480000.00",
+    "ocurridoEl": "{{hoyEnLaPlanta}}",
+    "motivo": "faltan veinte mil y nadie sabe de qué gasto salieron"
+  }
+}
+
+docs {
+  `RN-GAS-16`. Cualquier diferencia —faltante **o** sobrante— queda `pendiente`
+  y **el libro no se toca** hasta que un admin la apruebe.
+
+  Quien cuenta la caja no es quien decide qué significa el descuadre. Dejar que
+  el ajuste entre solo convertiría al arqueo en la forma más fácil de cuadrar un
+  faltante: contar de menos y listo. Separar contar de aprobar es lo que hace
+  que el arqueo sirva como control y no como atajo.
+
+  El motivo es obligatorio cuando hay diferencia: «faltan 20.000» sin
+  explicación no le dice nada a quien tiene que aprobar.
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("arqueoFaltanteId", res.getBody().id);
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("queda pendiente, sin tocar el libro", function() {
+    expect(res.getBody().estado).to.equal("pendiente");
+    expect(res.getBody().movimientoId).to.equal(null);
+  });
+
+  test("y la diferencia es negativa: falta plata", function() {
+    expect(res.getBody().diferencia).to.equal("-20000.00");
+  });
+}

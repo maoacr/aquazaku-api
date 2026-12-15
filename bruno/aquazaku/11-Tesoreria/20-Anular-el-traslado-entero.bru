@@ -1,0 +1,40 @@
+meta {
+  name: Anular el traslado entero
+  type: http
+  seq: 20
+}
+
+post {
+  url: {{baseUrl}}/gastos/traslados/{{trasladoId}}/anulacion
+  body: json
+}
+
+body:json {
+  {
+    "motivo": "la plata se repuso desde el banco, no desde la caja mayor"
+  }
+}
+
+docs {
+  `RN-GAS-14`. Las dos patas vuelven **juntas**, en una sola transacción.
+
+  Y con la misma guarda que cualquier anulación: si el destino ya gastó la
+  plata, devolverla lo dejaría en negativo y la anulación se rechaza. El libro
+  no acepta un estado imposible ni siquiera para corregir otro.
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("las dos patas quedan anuladas", function() {
+    expect(res.getBody().salida.anulado).to.equal(true);
+    expect(res.getBody().entrada.anulado).to.equal(true);
+  });
+
+  test("y dejan de mover plata", function() {
+    expect(res.getBody().salida.efecto).to.equal("0.00");
+    expect(res.getBody().entrada.efecto).to.equal("0.00");
+  });
+}

@@ -1,0 +1,40 @@
+meta {
+  name: El tipo tiene que coincidir con los bytes
+  type: http
+  seq: 31
+}
+
+post {
+  url: {{baseUrl}}/gastos/movimientos/{{egresoDeCajaMenorId}}/comprobante
+  body: json
+}
+
+body:json {
+  {
+    "nombre": "esto-dice-pdf-pero-es-png.pdf",
+    "tipoMime": "application/pdf",
+    "contenidoBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+  }
+}
+
+docs {
+  `RN-GAS-19`. El tipo se verifica **por la firma de los bytes**, no por la
+  extensión ni por lo que diga el `Content-Type`.
+
+  La extensión la elige quien sube el archivo, así que no es un dato: es una
+  afirmación de la misma persona cuyo archivo se está validando. Los primeros
+  bytes, en cambio, son del archivo.
+
+  Acá van los bytes de un PNG declarados como PDF. El nombre y el tipo dicen una
+  cosa y el contenido dice otra; gana el contenido.
+}
+
+tests {
+  test("responde 422", function() {
+    expect(res.getStatus()).to.equal(422);
+  });
+
+  test("es COMPROBANTE_NO_COINCIDE_CON_SU_TIPO", function() {
+    expect(res.getBody().code).to.equal("COMPROBANTE_NO_COINCIDE_CON_SU_TIPO");
+  });
+}

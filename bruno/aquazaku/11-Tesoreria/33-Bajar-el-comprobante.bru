@@ -1,0 +1,27 @@
+meta {
+  name: Bajar el comprobante
+  type: http
+  seq: 33
+}
+
+get {
+  url: {{baseUrl}}/gastos/movimientos/{{gastoConFacturaId}}/comprobante
+}
+
+docs {
+  Los bytes, con su `Content-Type` y su nombre.
+
+  Esta es la única ruta del módulo que no devuelve JSON. En `web/` la reenvía un
+  Route Handler del BFF: el browser nunca le habla directo a `api/`, ni siquiera
+  para bajar un archivo.
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("y viene como PNG, no como JSON", function() {
+    expect(res.getHeader("content-type")).to.contain("image/png");
+  });
+}
