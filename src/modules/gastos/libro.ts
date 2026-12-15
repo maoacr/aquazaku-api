@@ -2,7 +2,7 @@ import { and, desc, eq, gte, lte, sql } from 'drizzle-orm'
 import { type Ejecutor, db, enTransaccion } from '@/db/client'
 import {
   type MovimientoDeDinero,
-  arqueos,
+  conteosDeCaja,
   comprobantes,
   cuentasDeDinero,
   movimientosDeDinero,
@@ -41,8 +41,8 @@ export type TipoDelLibro =
   | TipoEscribible
   | 'traslado_salida'
   | 'traslado_entrada'
-  | 'sobrante_de_arqueo'
-  | 'faltante_de_arqueo'
+  | 'sobrante_de_conteo'
+  | 'faltante_de_conteo'
 
 export interface DatosDeEgreso {
   cuentaId: string
@@ -456,22 +456,22 @@ export async function anularMovimiento(
       )
     }
 
-    if (movimiento.tipo === 'sobrante_de_arqueo' || movimiento.tipo === 'faltante_de_arqueo') {
+    if (movimiento.tipo === 'sobrante_de_conteo' || movimiento.tipo === 'faltante_de_conteo') {
       /*
-       * El ajuste es la mitad de un hecho: el arqueo aprobado dice que el libro
-       * pasa a coincidir con lo contado. Anularlo suelto dejaría el arqueo
+       * El ajuste es la mitad de un hecho: el conteo de caja aprobado dice que el libro
+       * pasa a coincidir con lo contado. Anularlo suelto dejaría el conteo de caja
        * «aprobado» con un libro que ya no lo refleja — la misma razón por la
        * que una pata de traslado no se anula sola.
        */
-      const [arqueo] = await tx
-        .select({ id: arqueos.id })
-        .from(arqueos)
-        .where(eq(arqueos.movimientoId, movimiento.id))
+      const [conteo] = await tx
+        .select({ id: conteosDeCaja.id })
+        .from(conteosDeCaja)
+        .where(eq(conteosDeCaja.movimientoId, movimiento.id))
 
       throw new ErrorDeNegocio(
-        'AJUSTE_DE_ARQUEO_NO_SE_ANULA',
+        'AJUSTE_DE_CONTEO_NO_SE_ANULA',
         409,
-        `ese movimiento es el ajuste del arqueo ${arqueo?.id ?? '(desconocido)'}: el arqueo aprobado dice que el libro coincide con lo contado, y anular el ajuste suelto lo contradiría. Si la caja volvió a descuadrar, registre un arqueo nuevo`,
+        `ese movimiento es el ajuste del conteo de caja ${conteo?.id ?? '(desconocido)'}: el conteo de caja aprobado dice que el libro coincide con lo contado, y anular el ajuste suelto lo contradiría. Si la caja volvió a descuadrar, registre un conteo de caja nuevo`,
       )
     }
 

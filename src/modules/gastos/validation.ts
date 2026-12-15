@@ -128,22 +128,22 @@ export const esquemaDeCuentaBancaria = z.object({
 export const esquemaDeEstadoDeCuenta = z.object({ activa: z.boolean() })
 
 /*
- * Arqueo — D4. `contado` puede ser cero: una caja que se contó vacía es un
+ * Conteo de caja — D4. `contado` puede ser cero: una caja que se contó vacía es un
  * conteo válido. Que el motivo sea obligatorio depende de la diferencia contra
  * el libro, y eso solo lo sabe el servicio.
  */
-export const esquemaDeArqueo = z.object({
+export const esquemaDeConteoDeCaja = z.object({
   cuentaId: z.string().uuid(),
   contado: dinero,
   ocurridoEl: fecha,
   motivo: z.string().trim().optional(),
 })
 
-export const esquemaDeAprobacionDeArqueo = z.object({
+export const esquemaDeAprobacionDeConteo = z.object({
   nota: z.string().trim().min(1).optional(),
 })
 
-export const esquemaDeRechazoDeArqueo = z.object({
+export const esquemaDeRechazoDeConteo = z.object({
   nota: z
     .string()
     .trim()
@@ -153,7 +153,7 @@ export const esquemaDeRechazoDeArqueo = z.object({
     ),
 })
 
-export const ESTADOS_DE_ARQUEO = ['cuadrado', 'pendiente', 'aprobado', 'rechazado'] as const
+export const ESTADOS_DE_CONTEO = ['cuadrado', 'pendiente', 'aprobado', 'rechazado'] as const
 
 export const esquemaDeAnulacion = z.object({
   motivo: z

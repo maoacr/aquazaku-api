@@ -246,6 +246,13 @@
       "when": 1794520000000,
       "tag": "0034_comprobantes_y_factura_repetida",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1794606400000,
+      "tag": "0035_el_arqueo_se_llama_conteo_de_caja",
+      "breakpoints": true
     }
   ]
 }

@@ -171,10 +171,10 @@ const SE_AUDITAN_SOLAS: Record<string, string> = {
   'gastos → gastos:anular':
     'gastos/libro.ts — emite con el motivo, el efecto que revirtió y el saldo resultante, en la transacción que anula',
   /* Aprobar y rechazar comparten permiso: los separa `operacion`. */
-  'gastos → arqueos:crear':
-    'gastos/arqueos.ts — emite con la cuenta, lo contado, la foto del libro, la diferencia y el estado en que nació',
-  'gastos → arqueos:aprobar':
-    'gastos/arqueos.ts — emite la aprobación con el ajuste que escribió y el saldo resultante, o el rechazo con su nota, en la transacción que cambia el estado',
+  'gastos → conteos_de_caja:crear':
+    'gastos/conteos-de-caja.ts — emite con la cuenta, lo contado, la foto del libro, la diferencia y el estado en que nació',
+  'gastos → conteos_de_caja:aprobar':
+    'gastos/conteos-de-caja.ts — emite la aprobación con el ajuste que escribió y el saldo resultante, o el rechazo con su nota, en la transacción que cambia el estado',
   'gastos → cuentas:crear':
     'gastos/cuentas.ts — emite con el nombre, el banco, el número y el tipo de cuenta',
   /* Activar y desactivar son la misma ruta con distinto valor: el payload dice

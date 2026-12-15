@@ -12,7 +12,7 @@ import type { Action, Resource, Role } from '@/modules/authz/matrix'
  * ── Por qué es constraint de servicio y no un alcance de la matriz ──────────
  *
  * El `pos` tiene `gastos:crear` y `gastos:ver` con alcance `todo`, pero solo
- * sobre la caja menor: «gastos chicos y arqueo de su caja; resto admin» (S5).
+ * sobre la caja menor: «gastos chicos y conteo de caja de su caja; resto admin» (S5).
  * La matriz no tiene un alcance «por cuenta» —`propio`, `ruta` y `BODEGA`
  * filtran por otra cosa— y crear uno para un único rol sería un alcance que
  * `scopeCondition` tendría que traducir en todas las tablas. Es el mismo caso

@@ -1,11 +1,11 @@
 meta {
-  name: Arquear la caja, y que cuadre
+  name: Contar la caja, y que cuadre
   type: http
   seq: 21
 }
 
 post {
-  url: {{baseUrl}}/arqueos
+  url: {{baseUrl}}/conteos-de-caja
   body: json
 }
 
@@ -20,7 +20,7 @@ body:json {
 docs {
   `RN-GAS-15`. Contar la caja física y compararla contra el libro.
 
-  Un arqueo que cuadra **no escribe nada en el libro**, y eso es a propósito: no
+  Un conteo de caja que cuadra **no escribe nada en el libro**, y eso es a propósito: no
   pasó nada que mover. Lo que sí deja es la constancia de que alguien contó, qué
   día y cuánto decía el libro en ese momento — la foto del saldo se guarda,
   porque el libro sigue cambiando después.

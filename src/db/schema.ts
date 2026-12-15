@@ -2210,13 +2210,13 @@ export const tipoDeCuentaBancariaEnum = pgEnum('tipo_de_cuenta_bancaria', ['ahor
  * ── El signo lo da el tipo, no una columna ──────────────────────────────────
  *
  * Cada valor de este enum tiene UN signo y no puede tener otro. Por eso un
- * faltante de arqueo es un tipo distinto de un sobrante, en vez de un `ajuste`
+ * faltante de conteo de caja es un tipo distinto de un sobrante, en vez de un `ajuste`
  * con monto negativo: así `efecto` se puede generar desde el tipo y es imposible
  * que un movimiento diga «entra» y reste.
  *
  * ── Los cuatro valores que todavía nadie escribe ────────────────────────────
  *
- * `traslado_*` y `*_de_arqueo` están declarados desde el primer día aunque el
+ * `traslado_*` y `*_de_conteo de caja` están declarados desde el primer día aunque el
  * tramo 1 no tenga ruta que los produzca. No es especulación: `efecto` es una
  * columna GENERATED cuya expresión enumera los tipos negativos, y agregarle un
  * valor después obliga a reconstruir la columna sobre una tabla con historia.
@@ -2229,8 +2229,8 @@ export const tipoMovimientoDineroEnum = pgEnum('tipo_movimiento_dinero', [
   'egreso', // − sale plata: el gasto
   'traslado_salida', // − sale de esta cuenta hacia otra
   'traslado_entrada', // + entra a esta cuenta desde otra
-  'sobrante_de_arqueo', // + se contó más de lo que dice el libro
-  'faltante_de_arqueo', // − se contó menos de lo que dice el libro
+  'sobrante_de_conteo', // + se contó más de lo que dice el libro
+  'faltante_de_conteo', // − se contó menos de lo que dice el libro
 ])
 
 /**
@@ -2433,7 +2433,7 @@ export const movimientosDeDinero = pgTable(
     efecto: numeric('efecto', { precision: 12, scale: 2 }).generatedAlwaysAs(
       sql`CASE
         WHEN anulado THEN 0
-        WHEN tipo IN ('egreso', 'traslado_salida', 'faltante_de_arqueo') THEN -monto
+        WHEN tipo IN ('egreso', 'traslado_salida', 'faltante_de_conteo') THEN -monto
         ELSE monto
       END`,
     ),
@@ -2442,7 +2442,7 @@ export const movimientosDeDinero = pgTable(
      * Cuándo OCURRIÓ, que no es cuándo se registró — convención de hechos.
      *
      * Un recibo se paga el martes y se carga el viernes. El reporte del mes y el
-     * arqueo se leen por esta fecha; `created_at` dice cuándo entró al sistema y
+     * conteo de caja se leen por esta fecha; `created_at` dice cuándo entró al sistema y
      * sirve para auditar, no para contar.
      */
     ocurridoEl: date('ocurrido_el').notNull(),
@@ -2616,12 +2616,12 @@ export type CuentaDeDinero = typeof cuentasDeDinero.$inferSelect
 export type MovimientoDeDinero = typeof movimientosDeDinero.$inferSelect
 
 /**
- * En qué quedó un arqueo — M17, tramo 2 (D4).
+ * En qué quedó un conteo de caja — M17, tramo 2 (D4).
  *
  * `cuadrado` nace y muere así. `pendiente` espera al `admin`, y pasa UNA vez a
  * `aprobado` (con su ajuste en el libro) o a `rechazado` (sin ajuste).
  */
-export const estadoDeArqueoEnum = pgEnum('estado_de_arqueo', [
+export const estadoDeConteoDeCajaEnum = pgEnum('estado_de_conteo_de_caja', [
   'cuadrado',
   'pendiente',
   'aprobado',
@@ -2634,14 +2634,14 @@ export const estadoDeArqueoEnum = pgEnum('estado_de_arqueo', [
  * `saldo_del_libro` es una FOTO al registrar el conteo, no una referencia: el
  * libro sigue moviéndose, y la diferencia de ese día tiene que seguir
  * explicándose. El libro no se toca al contar; lo ajusta la aprobación, que
- * escribe un `sobrante_de_arqueo` o `faltante_de_arqueo` y lo deja en
+ * escribe un `sobrante_de_conteo` o `faltante_de_conteo` y lo deja en
  * `movimiento_id`.
  *
  * Un trigger deja cambiar solo las columnas de resolución, y solo desde
  * `pendiente`; el rol de la app no tiene DELETE (migración 0033).
  */
-export const arqueos = pgTable(
-  'arqueos',
+export const conteosDeCaja = pgTable(
+  'conteos_de_caja',
   {
     id: uuid('id').primaryKey().defaultRandom(),
     cuentaId: uuid('cuenta_id')
@@ -2651,7 +2651,7 @@ export const arqueos = pgTable(
     saldoDelLibro: numeric('saldo_del_libro', { precision: 12, scale: 2 }).notNull(),
     /** contado − libro. Positivo = sobrante, negativo = faltante. */
     diferencia: numeric('diferencia', { precision: 12, scale: 2 }).notNull(),
-    estado: estadoDeArqueoEnum('estado').notNull(),
+    estado: estadoDeConteoDeCajaEnum('estado').notNull(),
     /** Obligatorio si hay diferencia. */
     motivo: text('motivo'),
     contadoPor: uuid('contado_por').references(() => users.id, { onDelete: 'set null' }),
@@ -2667,31 +2667,31 @@ export const arqueos = pgTable(
       .references(() => movimientosDeDinero.id, { onDelete: 'restrict' }),
   },
   (t) => [
-    check('arqueos_contado_no_negativo', sql`${t.contado} >= 0`),
-    check('arqueos_diferencia_es_la_resta', sql`${t.diferencia} = ${t.contado} - ${t.saldoDelLibro}`),
-    check('arqueos_cuadrado_sin_diferencia', sql`(${t.estado} = 'cuadrado') = (${t.diferencia} = 0)`),
+    check('conteos_de_caja_contado_no_negativo', sql`${t.contado} >= 0`),
+    check('conteos_de_caja_diferencia_es_la_resta', sql`${t.diferencia} = ${t.contado} - ${t.saldoDelLibro}`),
+    check('conteos_de_caja_cuadrado_sin_diferencia', sql`(${t.estado} = 'cuadrado') = (${t.diferencia} = 0)`),
     check(
-      'arqueos_diferencia_con_motivo',
+      'conteos_de_caja_diferencia_con_motivo',
       sql`${t.diferencia} = 0 OR (${t.motivo} IS NOT NULL AND length(btrim(${t.motivo})) > 0)`,
     ),
     check(
-      'arqueos_resolucion_con_fecha',
+      'conteos_de_caja_resolucion_con_fecha',
       sql`(${t.estado} IN ('aprobado', 'rechazado')) = (${t.resueltoEl} IS NOT NULL)`,
     ),
-    check('arqueos_aprobado_con_ajuste', sql`(${t.estado} = 'aprobado') = (${t.movimientoId} IS NOT NULL)`),
+    check('conteos_de_caja_aprobado_con_ajuste', sql`(${t.estado} = 'aprobado') = (${t.movimientoId} IS NOT NULL)`),
     check(
-      'arqueos_rechazo_con_nota',
+      'conteos_de_caja_rechazo_con_nota',
       sql`${t.estado} <> 'rechazado' OR (${t.notaDeResolucion} IS NOT NULL AND length(btrim(${t.notaDeResolucion})) > 0)`,
     ),
-    /* A lo sumo un arqueo esperando al admin por caja. */
-    uniqueIndex('arqueos_un_pendiente_por_cuenta')
+    /* A lo sumo un conteo de caja esperando al admin por caja. */
+    uniqueIndex('conteos_de_caja_un_pendiente_por_cuenta')
       .on(t.cuentaId)
       .where(sql`${t.estado} = 'pendiente'`),
-    index('arqueos_por_cuenta_idx').on(t.cuentaId, t.createdAt),
+    index('conteos_de_caja_por_cuenta_idx').on(t.cuentaId, t.createdAt),
   ],
 )
 
-export type Arqueo = typeof arqueos.$inferSelect
+export type ConteoDeCaja = typeof conteosDeCaja.$inferSelect
 
 /** `bytea` — Drizzle no lo trae; postgres-js lo entrega como `Buffer`. */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({

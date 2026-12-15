@@ -62,7 +62,7 @@ export async function foto(app: FastifyInstance, admin: Sesion): Promise<Foto> {
   expect(movimientos.statusCode).toBe(200)
 
   const bitacora: FilaDeBitacora[] = []
-  for (const resource of ['gastos', 'cuentas', 'arqueos', 'compras']) {
+  for (const resource of ['gastos', 'cuentas', 'conteos_de_caja', 'compras']) {
     const res = await pedir(admin, { method: 'GET', url: `/audit?resource=${resource}&limite=200` })
     expect(res.statusCode).toBe(200)
     bitacora.push(...(res.json().filas as FilaDeBitacora[]))

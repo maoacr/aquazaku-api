@@ -5,7 +5,7 @@ meta {
 }
 
 post {
-  url: {{baseUrl}}/arqueos
+  url: {{baseUrl}}/conteos-de-caja
   body: json
 }
 
@@ -23,16 +23,16 @@ docs {
   y **el libro no se toca** hasta que un admin la apruebe.
 
   Quien cuenta la caja no es quien decide qué significa el descuadre. Dejar que
-  el ajuste entre solo convertiría al arqueo en la forma más fácil de cuadrar un
+  el ajuste entre solo convertiría al conteo de caja en la forma más fácil de cuadrar un
   faltante: contar de menos y listo. Separar contar de aprobar es lo que hace
-  que el arqueo sirva como control y no como atajo.
+  que el conteo de caja sirva como control y no como atajo.
 
   El motivo es obligatorio cuando hay diferencia: «faltan 20.000» sin
   explicación no le dice nada a quien tiene que aprobar.
 }
 
 script:post-response {
-  if (res.getStatus() === 201) bru.setVar("arqueoFaltanteId", res.getBody().id);
+  if (res.getStatus() === 201) bru.setVar("conteoFaltanteId", res.getBody().id);
 }
 
 tests {

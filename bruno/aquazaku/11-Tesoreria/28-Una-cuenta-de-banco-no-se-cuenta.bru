@@ -1,11 +1,11 @@
 meta {
-  name: Una cuenta de banco no se arquea
+  name: Una cuenta de banco no se cuenta
   type: http
   seq: 28
 }
 
 post {
-  url: {{baseUrl}}/arqueos
+  url: {{baseUrl}}/conteos-de-caja
   body: json
 }
 
@@ -18,11 +18,11 @@ body:json {
 }
 
 docs {
-  Arquear es **contar la plata física**. Una cuenta de banco no se cuenta: se
+  Contar la caja es **contar la plata física**. Una cuenta de banco no se cuenta: se
   concilia contra el extracto, que es otra operación y hoy está fuera de
   alcance.
 
-  Aceptar un arqueo de banco daría la sensación de haber controlado algo cuando
+  Aceptar un conteo de caja de banco daría la sensación de haber controlado algo cuando
   lo único que se hizo fue copiar un número de la pantalla del banco.
 }
 
@@ -31,7 +31,7 @@ tests {
     expect(res.getStatus()).to.equal(422);
   });
 
-  test("es ARQUEO_SOLO_DE_CAJAS", function() {
-    expect(res.getBody().code).to.equal("ARQUEO_SOLO_DE_CAJAS");
+  test("es CONTEO_SOLO_DE_CAJAS", function() {
+    expect(res.getBody().code).to.equal("CONTEO_SOLO_DE_CAJAS");
   });
 }

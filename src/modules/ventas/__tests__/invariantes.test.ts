@@ -200,7 +200,7 @@ describe('una venta a crédito exige cliente', () => {
  * ── Una venta confirmada NO SE EDITA — RN-VEN-02 ────────────────────────────
  *
  * Es la regla que más se pide romper por comodidad y la que más caro sale
- * romper: si el monto de ayer puede cambiar hoy, ningún arqueo ni rendición es
+ * romper: si el monto de ayer puede cambiar hoy, ningún conteo de caja ni rendición es
  * confiable.
  *
  * Revocar el UPDATE entero haría imposible anular. El trigger deja pasar
