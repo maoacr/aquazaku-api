@@ -5,7 +5,7 @@
  *
  * Como el dígito de verificación en M5, **un precio mal calculado no falla**:
  * devuelve un número. Un descuento aplicado de más cobra de menos y aparece
- * recién en el arqueo; uno que perfora el piso deja una venta bajo costo que
+ * recién en el conteo de caja; uno que perfora el piso deja una venta bajo costo que
  * solo se ve sumando el mes.
  *
  * Por eso vive acá, sin base de datos, y se prueba antes de que nada dependa
@@ -15,7 +15,7 @@
  *
  * `0.1 + 0.2 !== 0.3` también con pesos. Con floats, un 15 % sobre tres ventas
  * de $10.000 no da lo mismo que sobre una de $30.000, y la diferencia aparece
- * como centavos que no cierran en un arqueo donde nadie los puede explicar.
+ * como centavos que no cierran en un conteo de caja donde nadie los puede explicar.
  *
  * La base guarda `numeric(12,2)`, que es exacto. El agujero está en el medio —
  * en JavaScript— y se tapa no usando decimales adentro.

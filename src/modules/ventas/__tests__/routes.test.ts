@@ -1067,7 +1067,7 @@ describe('POST /ventas con precio escrito a mano', () => {
  * idéntica a una a $10.000.
  *
  * Un control que exige acordarse no es un control. Y son ventas como cualquier
- * otra —suman al total, al reporte y al arqueo—, así que esconder que se
+ * otra —suman al total, al reporte y al conteo de caja—, así que esconder que se
  * cobraron distinto es esconderlo en el único lugar donde se iba a ver.
  */
 describe('GET /ventas marca las líneas con precio escrito a mano', () => {

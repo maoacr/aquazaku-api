@@ -5,7 +5,7 @@ meta {
 }
 
 post {
-  url: {{baseUrl}}/arqueos/{{arqueoFaltanteId}}/aprobacion
+  url: {{baseUrl}}/conteos-de-caja/{{conteoFaltanteId}}/aprobacion
   body: json
 }
 
@@ -19,16 +19,16 @@ docs {
   `RN-GAS-17`. Recién al aprobar se escribe el ajuste, y se escribe **en la
   misma transacción** que el cambio de estado.
 
-  El movimiento es un `faltante_de_arqueo` por el valor absoluto de la
+  El movimiento es un `faltante_de_conteo` por el valor absoluto de la
   diferencia, fechado el día en que se contó y no el día en que se aprobó: el
   descuadre ocurrió cuando ocurrió.
 
   Separarlo en dos pasos —cambiar el estado y después ajustar— dejaría la puerta
-  a un arqueo aprobado sin su movimiento, que es exactamente el estado que nadie
+  a un conteo de caja aprobado sin su movimiento, que es exactamente el estado que nadie
   podría explicar después.
 
   :::caution[Un faltante que dejaría la caja en negativo se rechaza]
-  `RN-GAS-03` no tiene excepciones, ni siquiera para un ajuste de arqueo.
+  `RN-GAS-03` no tiene excepciones, ni siquiera para un ajuste de conteo.
   :::
 }
 

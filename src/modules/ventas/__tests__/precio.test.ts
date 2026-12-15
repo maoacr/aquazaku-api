@@ -6,7 +6,7 @@ import { aCentavos, aMonto, calcularPrecio, totalDeLinea } from '@/modules/venta
  *
  * Lo que se prueba no es la aritmética: es que **el piso no se pueda perforar**
  * y que el comprobante pueda explicarse a sí mismo. Un precio mal calculado no
- * lanza — devuelve un número, se cobra, y aparece en el arqueo.
+ * lanza — devuelve un número, se cobra, y aparece en el conteo.
  */
 
 const LISTA = '10000.00'
@@ -96,7 +96,7 @@ describe('el piso absoluto', () => {
  *
  * `0.1 + 0.2 !== 0.3` también con pesos. Este test es el que se pondría en rojo
  * si alguien pasara la cuenta a floats: aparecerían centavos que no cierran en
- * un arqueo donde nadie los puede explicar.
+ * un conteo de caja donde nadie los puede explicar.
  */
 describe('la plata no se calcula con decimales', () => {
   it('un 15 % sobre tres ventas da lo mismo que sobre la suma', () => {
@@ -124,7 +124,7 @@ describe('la plata no se calcula con decimales', () => {
    *
    * La peor es esta: $4,50 con 3 % da, sin redondear, `4.37 + 0.14 = 4.51`. El
    * comprobante deja de cuadrar consigo mismo por un centavo — y un centavo que
-   * no cierra en un arqueo cuesta más tiempo de explicar que la venta entera.
+   * no cierra en un conteo de caja cuesta más tiempo de explicar que la venta entera.
    */
   it.each([
     ['4.50', '3'],

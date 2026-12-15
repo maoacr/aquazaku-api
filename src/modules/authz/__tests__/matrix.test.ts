@@ -42,9 +42,9 @@ const ESPERADO: Record<Role, string[]> = {
     'cuentas:crear:todo',
     'cuentas:editar:todo',
     'cuentas:desactivar:todo',
-    'arqueos:ver:todo',
-    'arqueos:crear:todo',
-    'arqueos:aprobar:todo',
+    'conteos_de_caja:ver:todo',
+    'conteos_de_caja:crear:todo',
+    'conteos_de_caja:aprobar:todo',
     'clientes:ver:todo',
     'clientes:crear:todo',
     'clientes:verificar_documento:todo',
@@ -151,13 +151,13 @@ const ESPERADO: Record<Role, string[]> = {
     'proveedores:ver:todo',
     'compras:crear:todo',
     'compras:recibir:todo',
-    // M17 — gastos chicos y arqueo de SU caja. Que sea solo la caja menor es
+    // M17 — gastos chicos y conteo de caja de SU caja. Que sea solo la caja menor es
     // constraint de servicio (`gastos/alcance.ts`), no alcance de la matriz.
     'gastos:ver:todo',
     'gastos:crear:todo',
     'cuentas:ver:todo',
-    'arqueos:ver:todo',
-    'arqueos:crear:todo',
+    'conteos_de_caja:ver:todo',
+    'conteos_de_caja:crear:todo',
     'rutas:ver:todo',
     'productos:ver:todo',
     'reportes:operativos:prep',
@@ -173,10 +173,10 @@ const ESPERADO: Record<Role, string[]> = {
     'bases:ver:todo',
     'produccion:ver:todo',
     'proveedores:ver:todo',
-    // M17 — ve cuentas, libro y arqueos; no registra nada.
+    // M17 — ve cuentas, libro y conteos de caja; no registra nada.
     'gastos:ver:todo',
     'cuentas:ver:todo',
-    'arqueos:ver:todo',
+    'conteos_de_caja:ver:todo',
     'rutas:ver:todo',
     'productos:ver:todo',
     'auditoria:ver:todo',
@@ -368,12 +368,12 @@ describe('PERMISSION_MATRIX — reglas de negocio que no se pueden romper', () =
    * M17 — mover plata entre cuentas, registrar ingresos y anular son de quien
    * responde por toda la plata. El `pos` registra gastos; nada más.
    */
-  it('solo admin traslada, registra ingresos, anula movimientos y aprueba arqueos', () => {
+  it('solo admin traslada, registra ingresos, anula movimientos y aprueba conteos de caja', () => {
     for (const [resource, action] of [
       ['gastos', 'trasladar'],
       ['gastos', 'registrar'],
       ['gastos', 'anular'],
-      ['arqueos', 'aprobar'],
+      ['conteos_de_caja', 'aprobar'],
       ['cuentas', 'crear'],
       ['cuentas', 'editar'],
       ['cuentas', 'desactivar'],
@@ -389,7 +389,7 @@ describe('PERMISSION_MATRIX — reglas de negocio que no se pueden romper', () =
 
   it('el seller no toca nada de M17', () => {
     const deM17 = PERMISSION_MATRIX.seller.filter((r) =>
-      ['gastos', 'cuentas', 'arqueos'].includes(r.resource),
+      ['gastos', 'cuentas', 'conteos_de_caja'].includes(r.resource),
     )
     expect(deM17).toHaveLength(0)
   })

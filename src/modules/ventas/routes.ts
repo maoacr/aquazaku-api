@@ -34,7 +34,7 @@ import { documentoParaMostrar } from '@/modules/clientes/documento'
  * Ni `PATCH` ni `PUT` sobre una venta. Si está mal, se **anula** y se registra
  * una nueva (RN-VEN-02). Es la regla que más se pide romper por comodidad y la
  * que más caro sale romper: si el monto de ayer puede cambiar hoy, ningún
- * arqueo ni rendición es confiable.
+ * conteo de caja ni rendición es confiable.
  *
  * Que esas rutas no existan es parte del contrato, y hay tests que lo verifican.
  * La base tampoco lo permitiría — hay un trigger.

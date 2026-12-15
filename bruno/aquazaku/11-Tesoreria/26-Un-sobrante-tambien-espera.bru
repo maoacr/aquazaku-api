@@ -5,7 +5,7 @@ meta {
 }
 
 post {
-  url: {{baseUrl}}/arqueos
+  url: {{baseUrl}}/conteos-de-caja
   body: json
 }
 
@@ -19,7 +19,7 @@ body:json {
 }
 
 docs {
-  La simetría que hace que el arqueo sirva: **sobrar también es descuadrar**.
+  La simetría que hace que el conteo de caja sirva: **sobrar también es descuadrar**.
 
   Un sobrante parece buena noticia y por eso es tentador dejarlo entrar solo.
   Pero plata que aparece sin movimiento que la explique es tan grave como plata
@@ -28,7 +28,7 @@ docs {
 }
 
 script:post-response {
-  if (res.getStatus() === 201) bru.setVar("arqueoSobranteId", res.getBody().id);
+  if (res.getStatus() === 201) bru.setVar("conteoSobranteId", res.getBody().id);
 }
 
 tests {

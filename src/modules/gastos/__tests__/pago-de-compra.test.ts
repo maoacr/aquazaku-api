@@ -200,7 +200,7 @@ describe('comprar envases retornables mueve inventario y plata a la vez', () => 
    * Lo que de verdad protege el invariante: si la caja no alcanza, NO entran
    * los botellones. Un parque que creció sin que saliera la plata es un
    * inventario que el dinero no explica, y el faltante aparecería meses después
-   * en un arqueo sin nada que lo ate a esta compra.
+   * en un conteo de caja sin nada que lo ate a esta compra.
    */
   it('sin saldo no entran los botellones tampoco', async () => {
     const antes = await botellonesEnBodega()

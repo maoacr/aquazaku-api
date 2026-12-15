@@ -1,11 +1,11 @@
 meta {
-  name: Los arqueos de la caja
+  name: Los conteos de la caja
   type: http
   seq: 24
 }
 
 get {
-  url: {{baseUrl}}/arqueos?cuentaId={{cajaMenorId}}
+  url: {{baseUrl}}/conteos-de-caja?cuentaId={{cajaMenorId}}
 }
 
 params:query {
@@ -15,7 +15,7 @@ params:query {
 docs {
   La lista con **quién contó** y, cuando ya se resolvió, quién resolvió.
 
-  Los nombres vienen resueltos desde la api y no como ids: un arqueo es un acto
+  Los nombres vienen resueltos desde la api y no como ids: un conteo de caja es un acto
   de una persona, y la pantalla que lo muestra no tiene por qué ir a buscar a
   quién corresponde cada uuid.
 }

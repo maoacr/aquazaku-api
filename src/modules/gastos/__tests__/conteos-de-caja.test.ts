@@ -7,7 +7,7 @@ import { PG_ERROR, appSql, pgErrorOf, resetDb } from '@/test/db'
 import { type Sesion, cliente, foto, sesionDe, soloSeAgregaronDenegados } from './http'
 
 /**
- * Arqueo de cajas — M17, tramo 2 (S3, D4).
+ * Conteo de cajas — M17, tramo 2 (S3, D4).
  *
  * Contar la plata física, registrar la diferencia contra el libro y, si hay
  * diferencia —sobrante o faltante—, esperar a que el `admin` la apruebe antes de
@@ -32,7 +32,7 @@ let admin: Sesion
 let cajaMenor: string
 let cajaMayor: string
 
-interface Arqueo {
+interface ConteoDeCaja {
   id: string
   cuentaId: string
   cuenta: string
@@ -83,23 +83,23 @@ afterAll(async () => {
   await closeDb()
 })
 
-const arquear = (sesion: Sesion, datos: Record<string, unknown> = {}) =>
+const contarLaCaja = (sesion: Sesion, datos: Record<string, unknown> = {}) =>
   pedir(sesion, {
     method: 'POST',
-    url: '/arqueos',
+    url: '/conteos-de-caja',
     payload: { cuentaId: cajaMenor, contado: '100000', ocurridoEl: AYER, ...datos },
   })
 
 const aprobar = (sesion: Sesion, id: string, payload: Record<string, unknown> = {}) =>
-  pedir(sesion, { method: 'POST', url: `/arqueos/${id}/aprobacion`, payload })
+  pedir(sesion, { method: 'POST', url: `/conteos-de-caja/${id}/aprobacion`, payload })
 
 const rechazar = (sesion: Sesion, id: string, payload: Record<string, unknown> = { nota: 'el conteo se repitió y cuadró' }) =>
-  pedir(sesion, { method: 'POST', url: `/arqueos/${id}/rechazo`, payload })
+  pedir(sesion, { method: 'POST', url: `/conteos-de-caja/${id}/rechazo`, payload })
 
-const listar = async (sesion: Sesion, query = ''): Promise<Arqueo[]> => {
-  const res = await pedir(sesion, { method: 'GET', url: `/arqueos${query}` })
+const listar = async (sesion: Sesion, query = ''): Promise<ConteoDeCaja[]> => {
+  const res = await pedir(sesion, { method: 'GET', url: `/conteos-de-caja${query}` })
   expect(res.statusCode).toBe(200)
-  return res.json() as Arqueo[]
+  return res.json() as ConteoDeCaja[]
 }
 
 const bitacora = async (action: string) => {
@@ -108,21 +108,21 @@ const bitacora = async (action: string) => {
 }
 
 const pendiente = async (contado: string, motivo = 'se contó dos veces, igual da distinto') => {
-  const res = await arquear(admin, { contado, motivo })
+  const res = await contarLaCaja(admin, { contado, motivo })
   expect(res.statusCode).toBe(201)
   expect(res.json().estado).toBe('pendiente')
-  return res.json() as Arqueo
+  return res.json() as ConteoDeCaja
 }
 
-describe('registrar un arqueo', () => {
+describe('registrar un conteo de caja', () => {
   it('cuadrado: queda cuadrado, sin movimiento y con su fila en la bitácora', async () => {
     const antes = await foto(app, admin)
 
-    const res = await arquear(admin)
+    const res = await contarLaCaja(admin)
 
     expect(res.statusCode).toBe(201)
-    const arqueo = res.json() as Arqueo
-    expect(arqueo).toMatchObject({
+    const conteo = res.json() as ConteoDeCaja
+    expect(conteo).toMatchObject({
       cuentaId: cajaMenor,
       contado: '100000.00',
       saldoDelLibro: '100000.00',
@@ -143,10 +143,10 @@ describe('registrar un arqueo', () => {
     expect(despues.ok).toBe(antes.ok + 1)
     expect(despues.denegados).toHaveLength(antes.denegados.length)
 
-    const [fila] = await bitacora('arqueos:crear')
+    const [fila] = await bitacora('conteos_de_caja:crear')
     expect(fila).toMatchObject({
       result: 'ok',
-      resourceId: arqueo.id,
+      resourceId: conteo.id,
       userId: admin.id,
       payload: {
         cuentaId: cajaMenor,
@@ -162,7 +162,7 @@ describe('registrar un arqueo', () => {
   it('con diferencia queda pendiente y no toca el libro', async () => {
     const antes = await foto(app, admin)
 
-    const res = await arquear(admin, { contado: '120000', motivo: 'apareció un billete de más' })
+    const res = await contarLaCaja(admin, { contado: '120000', motivo: 'apareció un billete de más' })
 
     expect(res.statusCode).toBe(201)
     expect(res.json()).toMatchObject({
@@ -180,7 +180,7 @@ describe('registrar un arqueo', () => {
   })
 
   it('una caja que se contó vacía es un conteo válido', async () => {
-    const res = await arquear(admin, { contado: '0', motivo: 'la caja amaneció vacía' })
+    const res = await contarLaCaja(admin, { contado: '0', motivo: 'la caja amaneció vacía' })
 
     expect(res.statusCode).toBe(201)
     expect(res.json()).toMatchObject({ estado: 'pendiente', diferencia: '-100000.00', contado: '0.00' })
@@ -190,7 +190,7 @@ describe('registrar un arqueo', () => {
     for (const motivo of [undefined, 'corto']) {
       const antes = await foto(app, admin)
 
-      const res = await arquear(admin, { contado: '90000', ...(motivo ? { motivo } : {}) })
+      const res = await contarLaCaja(admin, { contado: '90000', ...(motivo ? { motivo } : {}) })
 
       expect(res.statusCode).toBe(422)
       expect(res.json().code).toBe('MOTIVO_INSUFICIENTE')
@@ -209,45 +209,45 @@ describe('registrar un arqueo', () => {
     const banco = creado.json().id as string
     const antes = await foto(app, admin)
 
-    const res = await arquear(admin, { cuentaId: banco, contado: '0' })
+    const res = await contarLaCaja(admin, { cuentaId: banco, contado: '0' })
 
     expect(res.statusCode).toBe(422)
-    expect(res.json().code).toBe('ARQUEO_SOLO_DE_CAJAS')
+    expect(res.json().code).toBe('CONTEO_SOLO_DE_CAJAS')
     soloSeAgregaronDenegados(antes, await foto(app, admin), 1)
     expect(await listar(admin)).toEqual([])
   })
 
   it('la caja mayor también se arquea', async () => {
-    const res = await arquear(admin, { cuentaId: cajaMayor, contado: '500000' })
+    const res = await contarLaCaja(admin, { cuentaId: cajaMayor, contado: '500000' })
 
     expect(res.statusCode).toBe(201)
     expect(res.json()).toMatchObject({ cuentaId: cajaMayor, estado: 'cuadrado', saldoDelLibro: '500000.00' })
   })
 
-  it('con un arqueo pendiente en la caja, otro se rechaza: 409', async () => {
+  it('con un conteo de caja pendiente en la caja, otro se rechaza: 409', async () => {
     const primero = await pendiente('90000')
     const antes = await foto(app, admin)
 
     for (const datos of [{ contado: '80000', motivo: 'otro conteo distinto' }, { contado: '100000' }]) {
-      const res = await arquear(admin, datos)
+      const res = await contarLaCaja(admin, datos)
       expect(res.statusCode).toBe(409)
-      expect(res.json().code).toBe('ARQUEO_PENDIENTE')
+      expect(res.json().code).toBe('CONTEO_PENDIENTE')
     }
 
     soloSeAgregaronDenegados(antes, await foto(app, admin), 2)
     expect((await listar(admin)).map((a) => a.id)).toEqual([primero.id])
 
     // Otra caja no queda trabada.
-    expect((await arquear(admin, { cuentaId: cajaMayor, contado: '500000' })).statusCode).toBe(201)
+    expect((await contarLaCaja(admin, { cuentaId: cajaMayor, contado: '500000' })).statusCode).toBe(201)
   })
 
   it('una fecha futura o un monto mal escrito no entran', async () => {
-    const futura = await arquear(admin, { ocurridoEl: MANANA })
+    const futura = await contarLaCaja(admin, { ocurridoEl: MANANA })
     expect(futura.statusCode).toBe(422)
     expect(futura.json().code).toBe('FECHA_FUTURA')
 
     for (const contado of ['-5', 'mucho', '']) {
-      const res = await arquear(admin, { contado })
+      const res = await contarLaCaja(admin, { contado })
       expect(res.statusCode).toBe(400)
       expect(res.json().code).toBe('VALIDATION_ERROR')
     }
@@ -257,16 +257,16 @@ describe('registrar un arqueo', () => {
 })
 
 describe('aprobar ajusta el libro; rechazar no', () => {
-  it('sobrante aprobado: escribe un sobrante_de_arqueo y el saldo queda en lo contado', async () => {
-    const arqueo = await pendiente('120000')
+  it('sobrante aprobado: escribe un sobrante_de_conteo y el saldo queda en lo contado', async () => {
+    const conteo = await pendiente('120000')
     const antes = await foto(app, admin)
 
-    const res = await aprobar(admin, arqueo.id, { nota: 'era la vuelta de un domicilio' })
+    const res = await aprobar(admin, conteo.id, { nota: 'era la vuelta de un domicilio' })
 
     expect(res.statusCode).toBe(200)
-    const aprobado = res.json() as Arqueo
+    const aprobado = res.json() as ConteoDeCaja
     expect(aprobado).toMatchObject({
-      id: arqueo.id,
+      id: conteo.id,
       estado: 'aprobado',
       resueltoPor: admin.id,
       notaDeResolucion: 'era la vuelta de un domicilio',
@@ -284,33 +284,33 @@ describe('aprobar ajusta el libro; rechazar no', () => {
     const libro = (await pedir(admin, { method: 'GET', url: '/gastos/movimientos' })).json() as Record<string, unknown>[]
     expect(libro.find((m) => m.id === aprobado.movimientoId)).toMatchObject({
       cuentaId: cajaMenor,
-      tipo: 'sobrante_de_arqueo',
+      tipo: 'sobrante_de_conteo',
       monto: '20000.00',
       efecto: '20000.00',
       ocurridoEl: AYER,
       anulado: false,
     })
 
-    const [fila] = await bitacora('arqueos:aprobar')
+    const [fila] = await bitacora('conteos_de_caja:aprobar')
     expect(fila).toMatchObject({
       result: 'ok',
-      resourceId: arqueo.id,
+      resourceId: conteo.id,
       userId: admin.id,
       payload: {
         operacion: 'aprobacion',
         cuentaId: cajaMenor,
         diferencia: '20000.00',
         movimientoId: aprobado.movimientoId,
-        tipoDeAjuste: 'sobrante_de_arqueo',
+        tipoDeAjuste: 'sobrante_de_conteo',
         saldoResultante: '120000.00',
       },
     })
   })
 
-  it('faltante aprobado: escribe un faltante_de_arqueo, sin nota también', async () => {
-    const arqueo = await pendiente('70000')
+  it('faltante aprobado: escribe un faltante_de_conteo, sin nota también', async () => {
+    const conteo = await pendiente('70000')
 
-    const res = await aprobar(admin, arqueo.id)
+    const res = await aprobar(admin, conteo.id)
 
     expect(res.statusCode).toBe(200)
     expect(res.json()).toMatchObject({ estado: 'aprobado', notaDeResolucion: null })
@@ -318,11 +318,11 @@ describe('aprobar ajusta el libro; rechazar no', () => {
     const despues = await foto(app, admin)
     expect(despues.saldos[cajaMenor]).toBe('70000.00')
 
-    const libro = (await pedir(admin, { method: 'GET', url: '/gastos/movimientos?tipo=faltante_de_arqueo' })).json()
+    const libro = (await pedir(admin, { method: 'GET', url: '/gastos/movimientos?tipo=faltante_de_conteo' })).json()
     expect(libro).toHaveLength(1)
     expect(libro[0]).toMatchObject({
       id: res.json().movimientoId,
-      tipo: 'faltante_de_arqueo',
+      tipo: 'faltante_de_conteo',
       monto: '30000.00',
       efecto: '-30000.00',
       ocurridoEl: AYER,
@@ -330,10 +330,10 @@ describe('aprobar ajusta el libro; rechazar no', () => {
   })
 
   it('rechazado: queda rechazado, con la nota, sin movimiento', async () => {
-    const arqueo = await pendiente('70000')
+    const conteo = await pendiente('70000')
     const antes = await foto(app, admin)
 
-    const res = await rechazar(admin, arqueo.id)
+    const res = await rechazar(admin, conteo.id)
 
     expect(res.statusCode).toBe(200)
     expect(res.json()).toMatchObject({
@@ -348,28 +348,28 @@ describe('aprobar ajusta el libro; rechazar no', () => {
     expect(despues.movimientos).toEqual(antes.movimientos)
     expect(despues.ok).toBe(antes.ok + 1)
 
-    const [fila] = await bitacora('arqueos:aprobar')
+    const [fila] = await bitacora('conteos_de_caja:aprobar')
     expect(fila).toMatchObject({
       result: 'ok',
-      resourceId: arqueo.id,
+      resourceId: conteo.id,
       payload: { operacion: 'rechazo', nota: 'el conteo se repitió y cuadró' },
     })
 
-    // Rechazado, la caja vuelve a poder arquearse.
-    expect((await arquear(admin)).statusCode).toBe(201)
+    // Rechazado, la caja vuelve a poder contarse.
+    expect((await contarLaCaja(admin)).statusCode).toBe(201)
   })
 
   it('rechazar sin nota no entra', async () => {
-    const arqueo = await pendiente('70000')
+    const conteo = await pendiente('70000')
 
-    const res = await rechazar(admin, arqueo.id, {})
+    const res = await rechazar(admin, conteo.id, {})
 
     expect(res.statusCode).toBe(400)
     expect((await listar(admin))[0]!.estado).toBe('pendiente')
   })
 
   it('un faltante que dejaría la caja en negativo no se aprueba: 422 y sigue pendiente', async () => {
-    const arqueo = await pendiente('70000')
+    const conteo = await pendiente('70000')
     const gasto = await pedir(admin, {
       method: 'POST',
       url: '/gastos/egresos',
@@ -378,12 +378,12 @@ describe('aprobar ajusta el libro; rechazar no', () => {
     expect(gasto.statusCode).toBe(201)
     const antes = await foto(app, admin)
 
-    const res = await aprobar(admin, arqueo.id)
+    const res = await aprobar(admin, conteo.id)
 
     expect(res.statusCode).toBe(422)
     expect(res.json().code).toBe('SALDO_INSUFICIENTE')
     soloSeAgregaronDenegados(antes, await foto(app, admin), 1)
-    expect((await listar(admin))[0]).toMatchObject({ id: arqueo.id, estado: 'pendiente', movimientoId: null })
+    expect((await listar(admin))[0]).toMatchObject({ id: conteo.id, estado: 'pendiente', movimientoId: null })
   })
 
   it('lo resuelto no se vuelve a resolver: 409', async () => {
@@ -393,7 +393,7 @@ describe('aprobar ajusta el libro; rechazar no', () => {
 
     for (const res of [await aprobar(admin, aprobado.id), await rechazar(admin, aprobado.id)]) {
       expect(res.statusCode).toBe(409)
-      expect(res.json().code).toBe('ARQUEO_YA_RESUELTO')
+      expect(res.json().code).toBe('CONTEO_YA_RESUELTO')
     }
     soloSeAgregaronDenegados(antes, await foto(app, admin), 2)
 
@@ -401,24 +401,24 @@ describe('aprobar ajusta el libro; rechazar no', () => {
     expect((await rechazar(admin, rechazado.id)).statusCode).toBe(200)
     const res = await aprobar(admin, rechazado.id)
     expect(res.statusCode).toBe(409)
-    expect(res.json().code).toBe('ARQUEO_YA_RESUELTO')
+    expect(res.json().code).toBe('CONTEO_YA_RESUELTO')
 
-    const cuadrado = (await arquear(admin, { contado: '120000' })).json() as Arqueo
+    const cuadrado = (await contarLaCaja(admin, { contado: '120000' })).json() as ConteoDeCaja
     expect(cuadrado.estado).toBe('cuadrado')
     expect((await aprobar(admin, cuadrado.id)).statusCode).toBe(409)
   })
 
-  it('un arqueo que no existe es 404', async () => {
+  it('un conteo de caja que no existe es 404', async () => {
     for (const id of ['00000000-0000-0000-0000-000000000000', 'no-es-un-uuid']) {
       const res = await aprobar(admin, id)
       expect(res.statusCode).toBe(404)
-      expect(res.json().code).toBe('ARQUEO_NO_ENCONTRADO')
+      expect(res.json().code).toBe('CONTEO_NO_ENCONTRADO')
     }
   })
 
-  it('el ajuste de un arqueo no se anula suelto: 409', async () => {
-    const arqueo = await pendiente('70000')
-    const { movimientoId } = (await aprobar(admin, arqueo.id)).json() as Arqueo
+  it('el ajuste de un conteo de caja no se anula suelto: 409', async () => {
+    const conteo = await pendiente('70000')
+    const { movimientoId } = (await aprobar(admin, conteo.id)).json() as ConteoDeCaja
     const antes = await foto(app, admin)
 
     const res = await pedir(admin, {
@@ -428,8 +428,8 @@ describe('aprobar ajusta el libro; rechazar no', () => {
     })
 
     expect(res.statusCode).toBe(409)
-    expect(res.json().code).toBe('AJUSTE_DE_ARQUEO_NO_SE_ANULA')
-    expect(res.json().mensaje).toContain(arqueo.id)
+    expect(res.json().code).toBe('AJUSTE_DE_CONTEO_NO_SE_ANULA')
+    expect(res.json().mensaje).toContain(conteo.id)
     soloSeAgregaronDenegados(antes, await foto(app, admin), 1)
   })
 })
@@ -438,7 +438,7 @@ describe('quién arquea, quién aprueba y quién mira', () => {
   it('el pos arquea la caja menor', async () => {
     const pos = await sesionDe('pos')
 
-    const res = await arquear(pos, { contado: '95000', motivo: 'faltó la vuelta de un cliente' })
+    const res = await contarLaCaja(pos, { contado: '95000', motivo: 'faltó la vuelta de un cliente' })
 
     expect(res.statusCode).toBe(201)
     expect(res.json()).toMatchObject({ cuentaId: cajaMenor, estado: 'pendiente', contadoPor: pos.id })
@@ -448,14 +448,14 @@ describe('quién arquea, quién aprueba y quién mira', () => {
     const pos = await sesionDe('pos')
     const antes = await foto(app, admin)
 
-    const res = await arquear(pos, { cuentaId: cajaMayor, contado: '500000' })
+    const res = await contarLaCaja(pos, { cuentaId: cajaMayor, contado: '500000' })
 
     expect(res.statusCode).toBe(403)
-    expect(res.json()).toEqual({ code: 'FORBIDDEN', resource: 'arqueos', action: 'crear' })
+    expect(res.json()).toEqual({ code: 'FORBIDDEN', resource: 'conteos_de_caja', action: 'crear' })
     const [denegado] = soloSeAgregaronDenegados(antes, await foto(app, admin), 1)
     expect(denegado).toMatchObject({
-      action: 'arqueos:crear',
-      resource: 'arqueos',
+      action: 'conteos_de_caja:crear',
+      resource: 'conteos_de_caja',
       userId: pos.id,
       payload: { motivo: 'CUENTA_FUERA_DE_ALCANCE', cuentaId: cajaMayor },
     })
@@ -463,80 +463,80 @@ describe('quién arquea, quién aprueba y quién mira', () => {
   })
 
   it('ni el pos ni el contador aprueban o rechazan; el contador tampoco arquea', async () => {
-    const arqueo = await pendiente('70000')
+    const conteo = await pendiente('70000')
     const pos = await sesionDe('pos')
     const contador = await sesionDe('contador')
     const antes = await foto(app, admin)
 
     for (const sesion of [pos, contador]) {
-      for (const res of [await aprobar(sesion, arqueo.id), await rechazar(sesion, arqueo.id)]) {
+      for (const res of [await aprobar(sesion, conteo.id), await rechazar(sesion, conteo.id)]) {
         expect(res.statusCode).toBe(403)
-        expect(res.json()).toMatchObject({ resource: 'arqueos', action: 'aprobar' })
+        expect(res.json()).toMatchObject({ resource: 'conteos_de_caja', action: 'aprobar' })
       }
     }
-    const crear = await arquear(contador, { cuentaId: cajaMayor, contado: '500000' })
+    const crear = await contarLaCaja(contador, { cuentaId: cajaMayor, contado: '500000' })
     expect(crear.statusCode).toBe(403)
 
     soloSeAgregaronDenegados(antes, await foto(app, admin), 5)
-    expect((await listar(admin))[0]).toMatchObject({ id: arqueo.id, estado: 'pendiente' })
+    expect((await listar(admin))[0]).toMatchObject({ id: conteo.id, estado: 'pendiente' })
   })
 
-  it('el contador ve los arqueos de todas las cajas, con quién contó y quién resolvió', async () => {
+  it('el contador ve los conteos de caja de todas las cajas, con quién contó y quién resolvió', async () => {
     const menor = await pendiente('70000')
     await aprobar(admin, menor.id)
-    await arquear(admin, { cuentaId: cajaMayor, contado: '500000' })
+    await contarLaCaja(admin, { cuentaId: cajaMayor, contado: '500000' })
     const contador = await sesionDe('contador')
 
-    const arqueos = await listar(contador)
+    const conteosDeCaja = await listar(contador)
 
-    expect(arqueos.map((a) => a.cuentaId).sort()).toEqual([cajaMenor, cajaMayor].sort())
-    const aprobado = arqueos.find((a) => a.id === menor.id)!
+    expect(conteosDeCaja.map((a) => a.cuentaId).sort()).toEqual([cajaMenor, cajaMayor].sort())
+    const aprobado = conteosDeCaja.find((a) => a.id === menor.id)!
     expect(aprobado).toMatchObject({ cuenta: 'Caja menor', estado: 'aprobado', contadoPor: admin.id, resueltoPor: admin.id })
     expect(aprobado.contadoPorNombre).toEqual(expect.any(String))
     expect(aprobado.resueltoPorNombre).toEqual(expect.any(String))
   })
 
   it('el pos solo ve los de la caja menor, y pedir la mayor es 403', async () => {
-    await arquear(admin)
-    await arquear(admin, { cuentaId: cajaMayor, contado: '500000' })
+    await contarLaCaja(admin)
+    await contarLaCaja(admin, { cuentaId: cajaMayor, contado: '500000' })
     const pos = await sesionDe('pos')
 
-    const arqueos = await listar(pos)
-    expect(arqueos.map((a) => a.cuentaId)).toEqual([cajaMenor])
+    const conteosDeCaja = await listar(pos)
+    expect(conteosDeCaja.map((a) => a.cuentaId)).toEqual([cajaMenor])
 
     const antes = await foto(app, admin)
-    const res = await pedir(pos, { method: 'GET', url: `/arqueos?cuentaId=${cajaMayor}` })
+    const res = await pedir(pos, { method: 'GET', url: `/conteos-de-caja?cuentaId=${cajaMayor}` })
     expect(res.statusCode).toBe(403)
-    expect(res.json()).toEqual({ code: 'FORBIDDEN', resource: 'arqueos', action: 'ver' })
+    expect(res.json()).toEqual({ code: 'FORBIDDEN', resource: 'conteos_de_caja', action: 'ver' })
     soloSeAgregaronDenegados(antes, await foto(app, admin), 1)
   })
 
   it('se filtra por cuenta y por estado', async () => {
-    await arquear(admin)
+    await contarLaCaja(admin)
     const p = await pendiente('80000')
-    await arquear(admin, { cuentaId: cajaMayor, contado: '500000' })
+    await contarLaCaja(admin, { cuentaId: cajaMayor, contado: '500000' })
 
     expect((await listar(admin, '?estado=pendiente')).map((a) => a.id)).toEqual([p.id])
     expect((await listar(admin, `?cuentaId=${cajaMayor}`)).map((a) => a.cuentaId)).toEqual([cajaMayor])
   })
 })
 
-describe('la base no deja reescribir un arqueo', () => {
+describe('la base no deja reescribir un conteo de caja', () => {
   it('ni sus columnas de conteo, ni uno ya resuelto, ni borrarlo', async () => {
-    const arqueo = await pendiente('70000')
+    const conteo = await pendiente('70000')
     const sql = appSql()
     try {
-      const contado = await pgErrorOf(sql`UPDATE arqueos SET contado = 100000, diferencia = 0 WHERE id = ${arqueo.id}`)
-      expect(contado.message).toContain('un arqueo no se edita')
+      const contado = await pgErrorOf(sql`UPDATE conteos_de_caja SET contado = 100000, diferencia = 0 WHERE id = ${conteo.id}`)
+      expect(contado.message).toContain('un conteo de caja no se edita')
 
-      const borrar = await pgErrorOf(sql`DELETE FROM arqueos WHERE id = ${arqueo.id}`)
+      const borrar = await pgErrorOf(sql`DELETE FROM conteos_de_caja WHERE id = ${conteo.id}`)
       expect(borrar.code).toBe(PG_ERROR.INSUFFICIENT_PRIVILEGE)
 
-      await rechazar(admin, arqueo.id)
+      await rechazar(admin, conteo.id)
       const resuelto = await pgErrorOf(
-        sql`UPDATE arqueos SET nota_de_resolucion = 'otra cosa' WHERE id = ${arqueo.id}`,
+        sql`UPDATE conteos_de_caja SET nota_de_resolucion = 'otra cosa' WHERE id = ${conteo.id}`,
       )
-      expect(resuelto.message).toContain('un arqueo resuelto no se modifica')
+      expect(resuelto.message).toContain('un conteo de caja resuelto no se modifica')
     } finally {
       await sql.end()
     }
@@ -549,15 +549,15 @@ describe('la base no deja reescribir un arqueo', () => {
   })
 
   it('dos pendientes en la misma caja tampoco entran por fuera del servicio', async () => {
-    const arqueo = await pendiente('70000')
+    const conteo = await pendiente('70000')
     const sql = appSql()
     try {
       const error = await pgErrorOf(
-        sql`INSERT INTO arqueos (cuenta_id, contado, saldo_del_libro, diferencia, estado, motivo, ocurrido_el)
-            VALUES (${arqueo.cuentaId}, 60000, 100000, -40000, 'pendiente', 'otro conteo', ${AYER})`,
+        sql`INSERT INTO conteos_de_caja (cuenta_id, contado, saldo_del_libro, diferencia, estado, motivo, ocurrido_el)
+            VALUES (${conteo.cuentaId}, 60000, 100000, -40000, 'pendiente', 'otro conteo', ${AYER})`,
       )
       expect(error.code).toBe(PG_ERROR.UNIQUE_VIOLATION)
-      expect(error.constraint).toBe('arqueos_un_pendiente_por_cuenta')
+      expect(error.constraint).toBe('conteos_de_caja_un_pendiente_por_cuenta')
     } finally {
       await sql.end()
     }

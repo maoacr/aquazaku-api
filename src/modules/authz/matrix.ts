@@ -32,7 +32,7 @@ export type Resource =
   | 'compras'
   | 'gastos'
   | 'cuentas'
-  | 'arqueos'
+  | 'conteos_de_caja'
   | 'rutas'
   | 'productos'
   | 'usuarios'
@@ -73,7 +73,7 @@ export type Action =
   | 'descargar_pdf'
   /** Mover plata de una cuenta a otra, y anular ese traslado entero — M17. */
   | 'trasladar'
-  /** Dar el visto bueno a un faltante de arqueo antes de que ajuste el libro — M17. */
+  /** Dar el visto bueno a un faltante de conteo de caja antes de que ajuste el libro — M17. */
   | 'aprobar'
   /**
    * Sacar una fila de la lista de seguimientos a mano — RN-CLI-18.
@@ -224,9 +224,9 @@ export const PERMISSION_MATRIX: Record<Role, readonly PermissionRule[]> = {
     { resource: 'cuentas', action: 'desactivar', scope: 'todo' },
 
     /* Contar la caja y, si falta plata, aprobar el ajuste antes de que toque el libro. */
-    { resource: 'arqueos', action: 'ver', scope: 'todo' },
-    { resource: 'arqueos', action: 'crear', scope: 'todo' },
-    { resource: 'arqueos', action: 'aprobar', scope: 'todo' },
+    { resource: 'conteos_de_caja', action: 'ver', scope: 'todo' },
+    { resource: 'conteos_de_caja', action: 'crear', scope: 'todo' },
+    { resource: 'conteos_de_caja', action: 'aprobar', scope: 'todo' },
 
     { resource: 'rutas', action: 'ver', scope: 'todo' },
     { resource: 'rutas', action: 'abrir', scope: 'todo' },
@@ -345,7 +345,7 @@ export const PERMISSION_MATRIX: Record<Role, readonly PermissionRule[]> = {
     { resource: 'compras', action: 'recibir', scope: 'todo' },
 
     /*
-     * M17 — gastos chicos y el arqueo de SU caja, sin tope de monto (S5).
+     * M17 — gastos chicos y el conteo de caja de SU caja, sin tope de monto (S5).
      * `todo` porque la matriz no tiene un alcance «por cuenta»: que solo vea y
      * opere la caja menor activa lo impone `gastos/alcance.ts`, y pedir otra
      * cuenta es 403 auditado igual que un permiso que falta.
@@ -353,8 +353,8 @@ export const PERMISSION_MATRIX: Record<Role, readonly PermissionRule[]> = {
     { resource: 'gastos', action: 'ver', scope: 'todo' },
     { resource: 'gastos', action: 'crear', scope: 'todo' },
     { resource: 'cuentas', action: 'ver', scope: 'todo' },
-    { resource: 'arqueos', action: 'ver', scope: 'todo' },
-    { resource: 'arqueos', action: 'crear', scope: 'todo' },
+    { resource: 'conteos_de_caja', action: 'ver', scope: 'todo' },
+    { resource: 'conteos_de_caja', action: 'crear', scope: 'todo' },
 
     { resource: 'rutas', action: 'ver', scope: 'todo' },
     { resource: 'productos', action: 'ver', scope: 'todo' },
@@ -378,10 +378,10 @@ export const PERMISSION_MATRIX: Record<Role, readonly PermissionRule[]> = {
     { resource: 'produccion', action: 'ver', scope: 'todo', readonly: true },
     // OJO: `tanques:ver` NO está. El doc de dominio marca ❌ para contador.
     { resource: 'proveedores', action: 'ver', scope: 'todo', readonly: true },
-    // M17 — cuentas, libro y arqueos de todas las cuentas; no registra nada.
+    // M17 — cuentas, libro y conteos de caja de todas las cuentas; no registra nada.
     { resource: 'gastos', action: 'ver', scope: 'todo', readonly: true },
     { resource: 'cuentas', action: 'ver', scope: 'todo', readonly: true },
-    { resource: 'arqueos', action: 'ver', scope: 'todo', readonly: true },
+    { resource: 'conteos_de_caja', action: 'ver', scope: 'todo', readonly: true },
     { resource: 'rutas', action: 'ver', scope: 'todo', readonly: true },
     { resource: 'productos', action: 'ver', scope: 'todo', readonly: true },
     { resource: 'auditoria', action: 'ver', scope: 'todo', readonly: true },
