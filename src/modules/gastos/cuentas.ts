@@ -244,3 +244,32 @@ export async function bloquearCuenta(cuentaId: string, tx: Ejecutor): Promise<Cu
 
   return cuenta
 }
+
+/**
+ * La caja menor activa — el cajón donde cae el efectivo.
+ *
+ * Existe siempre: la siembra la migración `0030` y un índice único parcial
+ * impide que haya dos activas. Por eso devuelve la cuenta y no un `null` que
+ * cada quien tendría que manejar: si no está, el sistema está roto de una
+ * manera que esconder no ayuda.
+ *
+ * Se lee DENTRO de la transacción de la venta porque el recaudo se escribe
+ * ahí: leerla afuera dejaría una ventana en la que alguien la desactiva entre
+ * la lectura y la escritura.
+ */
+export async function cajaMenorActiva(ejecutor: Ejecutor = db) {
+  const [caja] = await ejecutor
+    .select()
+    .from(cuentasDeDinero)
+    .where(and(eq(cuentasDeDinero.tipo, 'caja_menor'), eq(cuentasDeDinero.activa, true)))
+
+  if (!caja) {
+    throw new ErrorDeNegocio(
+      'CAJA_MENOR_NO_ENCONTRADA',
+      500,
+      'no hay una caja menor activa: el efectivo no tiene dónde caer. Es un estado que la base no debería permitir',
+    )
+  }
+
+  return caja
+}

@@ -9,7 +9,7 @@ import { registrarDevolucion } from '@/modules/ventas/devoluciones'
 import { deudaDe } from '@/modules/ventas/saldo'
 import { registrarVenta } from '@/modules/ventas/venta'
 import { resetDb } from '@/test/db'
-import { usuarioAutenticado, direccionDe } from '@/test/fixtures'
+import { usuarioAutenticado, direccionDe, CONTEXTO_DE_PRUEBA } from '@/test/fixtures'
 
 const UN_CONTEXTO = { userId: null, rolEjercido: ['admin'], requestId: 'req-de-prueba' }
 
@@ -80,6 +80,7 @@ async function venderCinco(medioDePago: 'efectivo' | 'credito' = 'efectivo') {
       hoy: HOY,
     },
     null,
+    CONTEXTO_DE_PRUEBA,
   )
   const [linea] = await db.select().from(lineasDeVenta).where(eq(lineasDeVenta.ventaId, venta.id))
 

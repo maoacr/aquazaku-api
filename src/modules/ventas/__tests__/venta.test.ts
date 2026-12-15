@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm'
-import { direccionDe } from '@/test/fixtures'
+import { direccionDe, CONTEXTO_DE_PRUEBA } from '@/test/fixtures'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { movimientosBotellon } from '@/db/schema'
 import { comprarBotellones } from '@/modules/retornables/botellones'
@@ -129,6 +129,7 @@ const unaVenta = (extra: Partial<Parameters<typeof registrarVenta>[0]> = {}) =>
       ...extra,
     },
     null,
+    CONTEXTO_DE_PRUEBA,
   )
 
 describe('la venta de mostrador', () => {
@@ -237,7 +238,8 @@ describe('nada se escribe hasta que el plan está completo', () => {
           hoy: HOY,
         },
         null,
-      ),
+    CONTEXTO_DE_PRUEBA,
+  ),
     ).rejects.toMatchObject({ code: 'STOCK_INSUFICIENTE' })
 
     expect(await db.select().from(ventas)).toHaveLength(0)
@@ -457,7 +459,8 @@ describe('o quedan los tres escritos, o ninguno', () => {
           hoy: HOY,
         },
         null,
-      ),
+    CONTEXTO_DE_PRUEBA,
+  ),
     ).rejects.toThrow(/se cayó a mitad/)
 
     espia.mockRestore()
@@ -517,7 +520,8 @@ describe('los botellones que salen con la venta', () => {
         hoy: HOY,
       },
       null,
-    )
+    CONTEXTO_DE_PRUEBA,
+  )
 
     expect(await enPoderDe(clienteId)).toBe(1)
   })

@@ -1,6 +1,6 @@
 import { and, eq, gte, lte, sql } from 'drizzle-orm'
 import { db } from '@/db/client'
-import { hoyEnLaPlanta } from '@/lib/dia'
+import { ZONA_DE_LA_PLANTA, hoyEnLaPlanta } from '@/lib/dia'
 import {
   type Cliente,
   type CodigoDeDescuento,
@@ -21,6 +21,10 @@ import { aCentavos, aMonto, calcularPrecio, totalDeLinea } from './precio'
 import { basePorSticker, prestarBaseEn } from '@/modules/retornables/bases'
 
 import { deudaDe } from './saldo'
+import type { ContextoDeAuditoria } from '@/modules/authz/audit'
+import { bloquearCuenta, cajaMenorActiva } from '@/modules/gastos/cuentas'
+import { registrarRecaudo } from '@/modules/gastos/libro'
+import type { CuentaDeDinero } from '@/db/schema'
 
 /**
  * Registrar una venta — la compuerta de M6.
@@ -100,6 +104,17 @@ export interface DatosDeVenta {
   direccionId?: string | null
 
   medioDePago: 'efectivo' | 'transferencia' | 'credito'
+  /**
+   * A qué cuenta entró la plata — RN-GAS-10.
+   *
+   * Obligatoria con `transferencia`: el cliente puede transferir a cualquiera
+   * de las cuentas registradas, y cuál fue es justo el dato que después permite
+   * cotejar contra el extracto.
+   *
+   * Prohibida con `efectivo` —el efectivo cae en la caja menor y no hay nada
+   * que elegir— y con `credito`, donde no entró plata.
+   */
+  cuentaId?: string | undefined
   canal?: 'mostrador' | 'whatsapp' | 'ruta'
   items: ItemDeVenta[]
   /** El código tal como lo dictaron. `undefined` es sin descuento. */
@@ -237,8 +252,9 @@ export interface Reemplazo {
 export async function registrarVenta(
   datos: DatosDeVenta,
   registradoPor: string | null,
+  contexto: ContextoDeAuditoria,
 ): Promise<ResultadoDeVenta> {
-  return db.transaction((tx) => registrarVentaEn(tx, datos, registradoPor))
+  return db.transaction((tx) => registrarVentaEn(tx, datos, registradoPor, contexto))
 }
 
 /**
@@ -256,6 +272,12 @@ export async function registrarVentaEn(
   tx: Transaccion,
   datos: DatosDeVenta,
   registradoPor: string | null,
+  /*
+   * El contexto viaja hasta acá porque la venta escribe en el libro de dinero
+   * y ese movimiento se audita DENTRO de su transacción — ADR-0007. Sin el
+   * contexto, la fila del recaudo no podría decir quién la originó.
+   */
+  contexto: ContextoDeAuditoria,
   reemplazo?: Reemplazo,
 ): Promise<ResultadoDeVenta> {
   if (datos.items.length === 0) {
@@ -446,6 +468,18 @@ export async function registrarVentaEn(
   }
 
   /*
+   * ── A qué cuenta entra la plata — RN-GAS-10 ──────────────────────────────
+   *
+   * Se resuelve ANTES de escribir, por el mismo motivo que el crédito: si la
+   * cuenta no sirve, que no quede una venta a medias esperando el rollback.
+   *
+   * El efectivo no se pregunta: cae en la caja menor, que es el cajón. La
+   * transferencia sí, porque el cliente pudo haber mandado la plata a
+   * cualquiera de las cuentas registradas.
+   */
+  const cuentaDelRecaudo = await cuentaQueRecibe(datos, tx)
+
+  /*
    * ── Los botellones que se llevan y los que vuelven — RN-VEN-17, RN-ENV-09 ─
    *
    * Se valida ANTES de escribir, junto al crédito y por el mismo motivo: si
@@ -559,6 +593,31 @@ export async function registrarVentaEn(
    * Si los dos valen 0, no se escribe nada — la venta es de pacas y bolsas
    * y no toca el parque.
    */
+  /*
+   * ── La plata entra al libro, en la MISMA transacción — RN-GAS-10 ─────────
+   *
+   * El espejo de la compra con su egreso. Antes de esto, el billete quedaba en
+   * el cajón y el libro no se enteraba: contar la caja daba un sobrante del
+   * tamaño de las ventas del día, todos los días.
+   *
+   * A crédito no se escribe nada: esa plata no entró. Entra el día que el
+   * cliente abona, y ese recaudo cuelga del cobro.
+   */
+  if (cuentaDelRecaudo) {
+    await registrarRecaudo(
+      tx,
+      {
+        cuentaId: cuentaDelRecaudo.id,
+        monto: total,
+        ocurridoEl: diaDeLaVenta(venta!.createdAt),
+        concepto: cliente ? `Venta a ${cliente.nombre}` : 'Venta de mostrador',
+        origen: { ventaId: venta!.id },
+      },
+      registradoPor,
+      contexto,
+    )
+  }
+
   if (entregados > 0) {
     await tx.insert(movimientosBotellon).values([
       { cantidad: -entregados, tipo: 'entrega', documentoId: venta!.id, registradoPor },
@@ -827,4 +886,59 @@ export function exigirFechaRegistrable(ocurrioEn: string | undefined): Date | nu
   }
 
   return new Date(`${ocurrioEn}T12:00:00-05:00`)
+}
+
+/**
+ * A qué cuenta entra la plata de esta venta — RN-GAS-10.
+ *
+ * Devuelve `null` cuando no entra ninguna: a crédito, la plata llega el día
+ * que el cliente abona.
+ *
+ * El efectivo no se pregunta porque no hay nada que elegir: cae en el cajón.
+ * Pedirlo igual sería un desplegable de una sola opción que el `pos` tiene que
+ * atravesar cien veces al día.
+ */
+async function cuentaQueRecibe(
+  datos: DatosDeVenta,
+  tx: Transaccion,
+): Promise<CuentaDeDinero | null> {
+  if (datos.medioDePago === 'credito') {
+    if (datos.cuentaId) {
+      throw new ErrorDeNegocio(
+        'CUENTA_SIN_PAGO',
+        422,
+        'una venta a crédito no mueve plata todavía, así que no entra a ninguna cuenta. La cuenta se elige el día que el cliente abona',
+      )
+    }
+
+    return null
+  }
+
+  if (datos.medioDePago === 'efectivo') {
+    if (datos.cuentaId) {
+      throw new ErrorDeNegocio(
+        'CUENTA_SIN_PAGO',
+        422,
+        'el efectivo entra siempre a la caja menor, que es el cajón: no se elige cuenta',
+      )
+    }
+
+    return cajaMenorActiva(tx)
+  }
+
+  if (!datos.cuentaId) {
+    throw new ErrorDeNegocio(
+      'CUENTA_REQUERIDA',
+      422,
+      'una transferencia entra a alguna cuenta, y cuál es lo que después permite cotejar contra el extracto del banco',
+    )
+  }
+
+  /* `bloquearCuenta` valida que exista y esté activa, y la deja tomada hasta el commit. */
+  return bloquearCuenta(datos.cuentaId, tx)
+}
+
+/** El día de la planta en que ocurrió la venta, que es por el que se lee el libro. */
+function diaDeLaVenta(createdAt: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: ZONA_DE_LA_PLANTA }).format(createdAt)
 }

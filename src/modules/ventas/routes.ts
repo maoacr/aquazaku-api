@@ -203,6 +203,18 @@ export async function ventasRoutes(app: FastifyInstance): Promise<void> {
         const resultado = await registrarVenta(
           { ...datos, hoy: hoyEnLaPlanta() },
           req.user?.id ?? null,
+          /*
+           * El contexto viaja al servicio porque la venta escribe el recaudo en
+           * el libro de dinero, y ese movimiento se audita dentro de la misma
+           * transacción — ADR-0007, igual que la anulación de más abajo.
+           */
+          {
+            userId: req.user?.id ?? null,
+            rolEjercido: req.user?.roles ?? [],
+            requestId: String(req.id),
+            ip: req.ip,
+            userAgent: req.headers['user-agent'],
+          },
         )
 
         /*

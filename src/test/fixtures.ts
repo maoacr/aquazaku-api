@@ -151,3 +151,16 @@ export async function direccionDe(clienteId: string, etiqueta = 'la casa'): Prom
 
   return direccion!.id
 }
+
+/**
+ * El contexto de auditoría de los tests.
+ *
+ * Los servicios que mueven plata lo exigen porque auditan dentro de su propia
+ * transacción (ADR-0007). En un test no hay request, así que se usa uno fijo:
+ * lo que se vigila es que la fila se escriba, no qué IP la escribió.
+ */
+export const CONTEXTO_DE_PRUEBA = {
+  userId: null,
+  rolEjercido: ['admin'],
+  requestId: 'req-de-prueba',
+} as const

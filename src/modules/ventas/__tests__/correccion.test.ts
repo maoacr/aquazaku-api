@@ -20,7 +20,7 @@ import { deudaDe } from '@/modules/ventas/saldo'
 import { registrarVenta } from '@/modules/ventas/venta'
 import { resetDb } from '@/test/db'
 import { haceDias } from '@/test/dia'
-import { usuarioAutenticado, direccionDe } from '@/test/fixtures'
+import { usuarioAutenticado, direccionDe, CONTEXTO_DE_PRUEBA } from '@/test/fixtures'
 
 const UN_CONTEXTO = { userId: null, rolEjercido: ['admin'], requestId: 'req-de-prueba' }
 
@@ -146,6 +146,7 @@ const vender = (
       ...extra,
     },
     registradoPor,
+    CONTEXTO_DE_PRUEBA,
   )
 
 const corregir = (

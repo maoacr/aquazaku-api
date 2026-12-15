@@ -6,6 +6,7 @@ import { registrarVenta } from '@/modules/ventas/venta'
 import { crearLoteConEntrada } from '@/modules/stock/service'
 import { resetDb } from '@/test/db'
 import { enDias, haceDias } from '@/test/dia'
+import { CONTEXTO_DE_PRUEBA } from '@/test/fixtures'
 
 /**
  * El precio escrito a mano en la línea — RN-VEN-15.
@@ -97,7 +98,9 @@ beforeEach(async () => {
 })
 
 const vender = (extra: Record<string, unknown> = {}) =>
-  registrarVenta({ medioDePago: 'efectivo', items: [], hoy: HOY, ...extra }, null)
+  registrarVenta({ medioDePago: 'efectivo', items: [], hoy: HOY, ...extra }, null,
+    CONTEXTO_DE_PRUEBA,
+  )
 
 const lineasDe = (ventaId: string) =>
   db.select().from(lineasDeVenta).where(eq(lineasDeVenta.ventaId, ventaId))

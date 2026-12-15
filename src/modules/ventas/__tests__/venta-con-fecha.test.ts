@@ -7,6 +7,7 @@ import { registrarVenta } from '@/modules/ventas/venta'
 import { crearLoteConEntrada } from '@/modules/stock/service'
 import { resetDb } from '@/test/db'
 import { haceDias } from '@/test/dia'
+import { CONTEXTO_DE_PRUEBA } from '@/test/fixtures'
 
 /**
  * Una venta que ocurrió ANTES de registrarse — RN-VEN-14.
@@ -81,6 +82,7 @@ const vender = (extra: Record<string, unknown> = {}) =>
       ...extra,
     },
     null,
+    CONTEXTO_DE_PRUEBA,
   )
 
 describe('por defecto, la venta es de hoy', () => {

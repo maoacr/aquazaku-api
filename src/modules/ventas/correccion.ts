@@ -124,7 +124,7 @@ export async function corregirVenta(
       ? exigirFechaRegistrable(datos.ocurrioEn)
       : null
 
-    const resultado = await registrarVentaEn(tx, datos, usuario.id, {
+    const resultado = await registrarVentaEn(tx, datos, usuario.id, contexto, {
       createdAt: fechaOverride ?? original.createdAt,
       /*
        * El desempate se HEREDA siempre, incluso cuando `ocurrioEn` corrige la

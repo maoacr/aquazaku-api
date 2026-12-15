@@ -9,7 +9,7 @@ import { crearCodigo, desactivarCodigo, listarCodigos } from '@/modules/ventas/d
 import { deudaDe } from '@/modules/ventas/saldo'
 import { registrarVenta } from '@/modules/ventas/venta'
 import { resetDb } from '@/test/db'
-import { usuarioAutenticado, direccionDe } from '@/test/fixtures'
+import { usuarioAutenticado, direccionDe, CONTEXTO_DE_PRUEBA } from '@/test/fixtures'
 import type { UserContext } from '@/modules/authz/can'
 
 const UN_CONTEXTO = { userId: null, rolEjercido: ['admin'], requestId: 'req-de-prueba' }
@@ -67,6 +67,7 @@ const venderACredito = (cantidad: number) =>
   registrarVenta(
     { medioDePago: 'credito', clienteId, direccionId, items: [{ productoId, cantidad }], hoy: HOY },
     null,
+    CONTEXTO_DE_PRUEBA,
   )
 
 describe('el cobro es un documento aparte — RN-VEN-07', () => {
@@ -182,7 +183,8 @@ describe('la cartera', () => {
         hoy: HOY,
       },
       null,
-    )
+    CONTEXTO_DE_PRUEBA,
+  )
 
     const filas = await cartera()
 

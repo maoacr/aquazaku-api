@@ -581,6 +581,139 @@ export async function registrarPagoDeCompra(
   return movimiento!
 }
 
+/**
+ * El recaudo de una venta o de un cobro — RN-GAS-10.
+ *
+ * ── Se llama DESDE la transacción de la venta, no desde una ruta ────────────
+ *
+ * El espejo exacto de `registrarPagoDeCompra`, y por el mismo motivo: la plata
+ * entra en el mismo acto en que se vende. Separarlos dejaría que alguien
+ * registre la venta y se olvide del recaudo, y entonces la caja del sistema
+ * diría MENOS plata de la que hay — que es el descuadre que este módulo existe
+ * para evitar, solo que en el otro sentido.
+ *
+ * Por eso recibe la transacción abierta y NO abre la suya: si la venta falla
+ * después, el recaudo se va con ella.
+ *
+ * ── Por qué no chequea saldo ────────────────────────────────────────────────
+ *
+ * Es plata que ENTRA. `RN-GAS-03` protege contra dejar una cuenta en negativo,
+ * y sumar nunca lo hace. La guarda que sí corre es la de la cuenta: tiene que
+ * existir y estar activa, porque un ingreso a una cuenta cerrada sería plata
+ * declarada en un lugar que ya no se mira.
+ *
+ * ── Una venta a crédito no llega acá ────────────────────────────────────────
+ *
+ * Esa plata no entró. Entra el día que el cliente abona, y ese recaudo cuelga
+ * del cobro. Es la distinción que permite decir «vendimos X, pero entró Y».
+ */
+export async function registrarRecaudo(
+  tx: Ejecutor,
+  datos: {
+    cuentaId: string
+    /** El total congelado de la venta, o el monto del cobro. */
+    monto: string
+    ocurridoEl: string
+    /** Qué se lee en la lista: «Venta a Paula Caja», «Abono de Paula Caja». */
+    concepto: string
+    /** De dónde viene. Exactamente uno — lo exige un CHECK de la base. */
+    origen: { ventaId: string } | { cobroId: string },
+  },
+  registradoPor: string | null,
+  contexto: ContextoDeAuditoria,
+): Promise<MovimientoDeDinero> {
+  const centavos = montoValido(datos.monto)
+  const cuenta = await bloquearCuenta(datos.cuentaId, tx)
+
+  const [movimiento] = await tx
+    .insert(movimientosDeDinero)
+    .values({
+      cuentaId: datos.cuentaId,
+      tipo: 'ingreso',
+      tipoDeIngreso: 'recaudo_de_ventas',
+      monto: aMonto(centavos),
+      ocurridoEl: datos.ocurridoEl,
+      concepto: datos.concepto.trim(),
+      ...('ventaId' in datos.origen
+        ? { ventaRelacionada: datos.origen.ventaId }
+        : { cobroRelacionado: datos.origen.cobroId }),
+      registradoPor,
+    })
+    .returning()
+
+  await auditar(tx, contexto, 'gastos:registrar', movimiento!, {
+    operacion: 'ventaId' in datos.origen ? 'recaudo_de_venta' : 'recaudo_de_cobro',
+    ...datos.origen,
+    cuenta: cuenta.nombre,
+    saldoResultante: aMonto(await saldoDe(datos.cuentaId, tx)),
+  })
+
+  return movimiento!
+}
+
+/**
+ * Anular el recaudo de una venta, desde la transacción que la anula.
+ *
+ * Una venta anulada no movió plata, así que su recaudo tampoco puede seguir
+ * contando. Se anula en el mismo acto, por el mismo motivo que el producto
+ * vuelve a los lotes.
+ *
+ * ── Puede dejar la cuenta en negativo, y por eso se chequea ─────────────────
+ *
+ * Quitar un ingreso BAJA el saldo. Si esa plata ya se gastó, devolverla dejaría
+ * la cuenta en negativo — y `RN-GAS-03` no tiene excepciones. El rechazo dice
+ * el camino: registrar el ingreso que falta, o anular primero el gasto.
+ *
+ * Devuelve `null` si la venta no tenía recaudo: las ventas anteriores a esta
+ * migración no lo tienen, y una venta a crédito tampoco.
+ */
+export async function anularRecaudoDeVenta(
+  tx: Ejecutor,
+  ventaId: string,
+  motivo: string,
+  contexto: ContextoDeAuditoria,
+): Promise<MovimientoDeDinero | null> {
+  const [recaudo] = await tx
+    .select()
+    .from(movimientosDeDinero)
+    .where(
+      and(
+        eq(movimientosDeDinero.ventaRelacionada, ventaId),
+        eq(movimientosDeDinero.anulado, false),
+      ),
+    )
+
+  if (!recaudo) return null
+
+  const cuenta = await bloquearCuenta(recaudo.cuentaId, tx)
+  const saldo = await saldoDe(recaudo.cuentaId, tx)
+  const efecto = aCentavos(recaudo.efecto ?? '0.00')
+
+  if (saldo - efecto < 0) {
+    throw new ErrorDeNegocio(
+      'ANULAR_DEJARIA_SALDO_NEGATIVO',
+      422,
+      `${cuenta.nombre} tiene ${aMonto(saldo)} y esta venta había aportado ${aMonto(efecto)}. Quitarla la dejaría en ${aMonto(saldo - efecto)}: esa plata ya se gastó. Registre el ingreso que falta, o anule primero el gasto que la usó`,
+    )
+  }
+
+  const [anulado] = await tx
+    .update(movimientosDeDinero)
+    .set({ anulado: true, motivoAnulacion: motivo })
+    .where(eq(movimientosDeDinero.id, recaudo.id))
+    .returning()
+
+  await auditar(tx, contexto, 'gastos:anular', anulado!, {
+    operacion: 'anulacion_de_recaudo',
+    ventaRelacionada: ventaId,
+    cuenta: cuenta.nombre,
+    efectoRevertido: aMonto(efecto),
+    saldoResultante: aMonto(saldo - efecto),
+  })
+
+  return anulado!
+}
+
 export interface FiltrosDelLibro {
   cuentaId?: string
   desde?: string
