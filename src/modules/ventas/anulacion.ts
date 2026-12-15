@@ -14,6 +14,7 @@ import { type ContextoDeAuditoria, emit } from '@/modules/authz/audit'
 import { applicableScopes } from '@/modules/authz/scoped-query'
 import type { UserContext } from '@/modules/authz/can'
 import { type Transaccion, ingresar } from '@/modules/stock/saldo'
+import { anularRecaudoDeVenta } from '@/modules/gastos/libro'
 
 /**
  * Anular una venta — RN-VEN-03 y RN-VEN-08.
@@ -196,6 +197,23 @@ export async function anularVenta(
 
     await devolverElProductoALosLotes(tx, ventaId, usuario.id)
     await devolverActivosDeLaVenta(tx, venta, usuario.id)
+
+    /*
+     * ── Y la plata vuelve — RN-GAS-10 ───────────────────────────────────────
+     *
+     * Una venta anulada no movió plata, así que su recaudo tampoco puede seguir
+     * contando: dejarlo vivo haría que la cuenta declarara plata que entró por
+     * una venta que el sistema da por no ocurrida, y el conteo de la caja
+     * marcaría un faltante que nadie puede explicar.
+     *
+     * Devuelve `null` cuando no hay nada que anular: una venta a crédito nunca
+     * escribió recaudo, y las anteriores a la migración `0036` tampoco.
+     *
+     * Puede fallar con `ANULAR_DEJARIA_SALDO_NEGATIVO` si esa plata ya se
+     * gastó, y está bien que la anulación entera se caiga ahí: anular la venta
+     * y no poder devolver la plata dejaría el libro mintiendo.
+     */
+    await anularRecaudoDeVenta(tx, ventaId, explicacion, contexto)
 
     await tx
       .update(ventas)

@@ -19,7 +19,7 @@ import { darDeAltaBase } from '@/modules/retornables/bases'
 import { deudaDe } from '@/modules/ventas/saldo'
 import { registrarVenta } from '@/modules/ventas/venta'
 import { resetDb } from '@/test/db'
-import { usuarioAutenticado, direccionDe } from '@/test/fixtures'
+import { usuarioAutenticado, direccionDe, CONTEXTO_DE_PRUEBA } from '@/test/fixtures'
 
 const UN_CONTEXTO = { userId: null, rolEjercido: ['admin'], requestId: 'req-de-prueba' }
 
@@ -106,6 +106,7 @@ const vender = (
       ...extra,
     },
     registradoPor,
+    CONTEXTO_DE_PRUEBA,
   )
 
 describe('anular revierte los efectos', () => {
@@ -394,7 +395,8 @@ describe('la anulación devuelve la base prestada', () => {
         hoy: HOY,
       },
       admin.usuario.id,
-    )
+    CONTEXTO_DE_PRUEBA,
+  )
 
     const [baseAntesDeAnular] = await db.select().from(bases).where(eq(bases.id, base.id))
     expect(baseAntesDeAnular?.direccionId).toBe(direccion!.id)

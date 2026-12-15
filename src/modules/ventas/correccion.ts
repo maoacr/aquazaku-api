@@ -13,6 +13,7 @@ import type { UserContext } from '@/modules/authz/can'
 import { can } from '@/modules/authz/can'
 import type { Transaccion } from '@/modules/stock/saldo'
 import { devolverBotellonesDeLaVenta, devolverElProductoALosLotes, exigirMotivo, ventaAnulable } from './anulacion'
+import { anularRecaudoDeVenta } from '@/modules/gastos/libro'
 import {
   type DatosDeVenta,
   type ResultadoDeVenta,
@@ -109,6 +110,19 @@ export async function corregirVenta(
     await devolverElProductoALosLotes(tx, ventaId, usuario.id)
 
     /*
+     * ── Y el recaudo de la vieja también vuelve — RN-GAS-10 ─────────────────
+     *
+     * Corregir no es editar: anula la venta vieja y registra una nueva. La
+     * plata tiene que seguir el mismo camino, o quedarían DOS recaudos vivos
+     * por la misma venta —el de la vieja y el de la nueva— y la cuenta diría el
+     * doble de lo que entró.
+     *
+     * Va por la misma función que la anulación y no por `anularVenta`, porque
+     * la corrección no anula: reemplaza. Lo que comparte es esto.
+     */
+    await anularRecaudoDeVenta(tx, ventaId, motivo, contexto)
+
+    /*
      * Override de la fecha — RN-VEN-16 fecha corregible.
      *
      * La validación corre ANTES de `db.transaction` abrió, así un 422 corta sin
@@ -124,7 +138,7 @@ export async function corregirVenta(
       ? exigirFechaRegistrable(datos.ocurrioEn)
       : null
 
-    const resultado = await registrarVentaEn(tx, datos, usuario.id, {
+    const resultado = await registrarVentaEn(tx, datos, usuario.id, contexto, {
       createdAt: fechaOverride ?? original.createdAt,
       /*
        * El desempate se HEREDA siempre, incluso cuando `ocurrioEn` corrige la

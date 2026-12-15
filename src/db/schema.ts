@@ -2489,6 +2489,32 @@ export const movimientosDeDinero = pgTable(
       onDelete: 'restrict',
     }),
 
+    /* ── Contexto del recaudo: la plata que ENTRA por vender ── */
+    /**
+     * La venta que se cobró en el acto, en efectivo o por transferencia.
+     *
+     * La cuenta NO se guarda en `ventas`: vive acá, y la venta llega a ella por
+     * esta columna. El mismo dato en dos lugares abriría la puerta a que las
+     * dos copias digan cosas distintas, y entonces habría que decidir cuál gana
+     * — justo el problema que no se quiere tener con plata.
+     *
+     * Una venta a crédito no escribe nada: esa plata todavía no entró. Entra el
+     * día que se cobra, y ese movimiento cuelga de `cobroRelacionado`.
+     */
+    ventaRelacionada: uuid('venta_relacionada').references(() => ventas.id, {
+      onDelete: 'restrict',
+    }),
+    /**
+     * El abono de un cliente a su deuda.
+     *
+     * Cuelga del cobro y no de una venta porque un cobro va contra el SALDO del
+     * cliente, no contra un comprobante: así funciona el mostrador, donde
+     * alguien abona lo que puede sin decir a cuál compra (RN-VEN-07).
+     */
+    cobroRelacionado: uuid('cobro_relacionado').references(() => cobros.id, {
+      onDelete: 'restrict',
+    }),
+
     /* ── Contexto del traslado. Lo escribe el tramo 2 ── */
     /** Agrupa las dos patas del mismo traslado. Sin tabla: son dos filas. */
     trasladoId: uuid('traslado_id'),
@@ -2537,6 +2563,23 @@ export const movimientosDeDinero = pgTable(
       'movimientos_dinero_ingreso_con_su_tipo',
       sql`(${t.tipo} = 'ingreso') = (${t.tipoDeIngreso} IS NOT NULL)`,
     ),
+    /*
+     * El recaudo es un INGRESO y nada más. Un egreso que apunte a una venta
+     * sería plata saliendo por vender, que no significa nada.
+     */
+    check(
+      'movimientos_dinero_recaudo_solo_en_ingresos',
+      sql`${t.tipo} = 'ingreso' OR (${t.ventaRelacionada} IS NULL AND ${t.cobroRelacionado} IS NULL)`,
+    ),
+    /*
+     * Nunca los dos. Un movimiento explica UNA cosa: o es el cobro inmediato de
+     * una venta, o es el abono de un cliente a su deuda. Apuntando a las dos, el
+     * informe de recaudo contaría la misma plata dos veces.
+     */
+    check(
+      'movimientos_dinero_recaudo_de_una_sola_cosa',
+      sql`NOT (${t.ventaRelacionada} IS NOT NULL AND ${t.cobroRelacionado} IS NOT NULL)`,
+    ),
     /* Proveedor, factura y clasificación son del gasto y de nada más. */
     check(
       'movimientos_dinero_datos_de_egreso_solo_en_egresos',
@@ -2581,6 +2624,25 @@ export const movimientosDeDinero = pgTable(
     uniqueIndex('movimientos_dinero_una_compra_un_pago')
       .on(t.compraRelacionada)
       .where(sql`${t.compraRelacionada} IS NOT NULL AND NOT ${t.anulado}`),
+
+    /*
+     * Un recaudo vivo por venta y por cobro. Igual que el pago de una compra: el
+     * caso que importa es el reintento del formulario, donde dos peticiones
+     * corren en paralelo y un chequeo en el servicio llega tarde.
+     *
+     * `NOT anulado` a propósito: una corrección anula la venta vieja y escribe
+     * una nueva, y la nueva tiene que poder registrar su recaudo.
+     */
+    uniqueIndex('movimientos_dinero_un_recaudo_por_venta')
+      .on(t.ventaRelacionada)
+      .where(sql`${t.ventaRelacionada} IS NOT NULL AND NOT ${t.anulado}`),
+    uniqueIndex('movimientos_dinero_un_recaudo_por_cobro')
+      .on(t.cobroRelacionado)
+      .where(sql`${t.cobroRelacionado} IS NOT NULL AND NOT ${t.anulado}`),
+    /* Para responder «de dónde salió la plata de hoy» sin recorrer el libro. */
+    index('movimientos_dinero_recaudo_por_dia_idx')
+      .on(t.ocurridoEl, t.cuentaId)
+      .where(sql`${t.tipo} = 'ingreso' AND NOT ${t.anulado}`),
 
     /*
      * Un solo saldo inicial por cuenta.

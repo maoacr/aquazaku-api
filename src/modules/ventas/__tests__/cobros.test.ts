@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { closeDb, db } from '@/db/client'
-import { clientes, productos } from '@/db/schema'
+import { clientes, cuentasDeDinero, productos } from '@/db/schema'
 import { crearLoteConEntrada } from '@/modules/stock/service'
 import { anularVenta } from '@/modules/ventas/anulacion'
 import { cartera, registrarCobro } from '@/modules/ventas/cobros'
@@ -9,7 +9,7 @@ import { crearCodigo, desactivarCodigo, listarCodigos } from '@/modules/ventas/d
 import { deudaDe } from '@/modules/ventas/saldo'
 import { registrarVenta } from '@/modules/ventas/venta'
 import { resetDb } from '@/test/db'
-import { usuarioAutenticado, direccionDe } from '@/test/fixtures'
+import { usuarioAutenticado, direccionDe, CONTEXTO_DE_PRUEBA } from '@/test/fixtures'
 import type { UserContext } from '@/modules/authz/can'
 
 const UN_CONTEXTO = { userId: null, rolEjercido: ['admin'], requestId: 'req-de-prueba' }
@@ -67,7 +67,18 @@ const venderACredito = (cantidad: number) =>
   registrarVenta(
     { medioDePago: 'credito', clienteId, direccionId, items: [{ productoId, cantidad }], hoy: HOY },
     null,
+    CONTEXTO_DE_PRUEBA,
   )
+
+/** La caja menor, que la migración `0030` siembra y siempre está. */
+const cajaMenor = async () => {
+  const [caja] = await db
+    .select()
+    .from(cuentasDeDinero)
+    .where(eq(cuentasDeDinero.tipo, 'caja_menor'))
+
+  return caja!.id
+}
 
 describe('el cobro es un documento aparte — RN-VEN-07', () => {
   /**
@@ -80,6 +91,7 @@ describe('el cobro es un documento aparte — RN-VEN-07', () => {
     const { deudaRestante, quedaSaldada } = await registrarCobro(
       { clienteId, monto: '10000.00', medioDePago: 'efectivo' },
       null,
+      CONTEXTO_DE_PRUEBA,
     )
 
     expect(deudaRestante).toBe('20000.00')
@@ -92,8 +104,14 @@ describe('el cobro es un documento aparte — RN-VEN-07', () => {
     await venderACredito(2)
 
     const { quedaSaldada } = await registrarCobro(
-      { clienteId, monto: '30000.00', medioDePago: 'transferencia' },
+      /*
+       * Con transferencia hace falta decir a qué cuenta llegó — RN-GAS-10. Lo
+       * que este test vigila es otra cosa (que un abono cubra dos ventas), así
+       * que usa la caja menor, que existe siempre.
+       */
+      { clienteId, monto: '30000.00', medioDePago: 'transferencia', cuentaId: await cajaMenor() },
       null,
+      CONTEXTO_DE_PRUEBA,
     )
 
     expect(quedaSaldada).toBe(true)
@@ -115,13 +133,17 @@ describe('cobrar de más', () => {
     await venderACredito(1)
 
     await expect(
-      registrarCobro({ clienteId, monto: '50000.00', medioDePago: 'efectivo' }, null),
+      registrarCobro({ clienteId, monto: '50000.00', medioDePago: 'efectivo' }, null,
+      CONTEXTO_DE_PRUEBA,
+    ),
     ).rejects.toMatchObject({ code: 'COBRO_MAYOR_QUE_LA_DEUDA' })
   })
 
   it('a un cliente sin deuda, también', async () => {
     await expect(
-      registrarCobro({ clienteId, monto: '1000.00', medioDePago: 'efectivo' }, null),
+      registrarCobro({ clienteId, monto: '1000.00', medioDePago: 'efectivo' }, null,
+      CONTEXTO_DE_PRUEBA,
+    ),
     ).rejects.toMatchObject({ code: 'COBRO_MAYOR_QUE_LA_DEUDA' })
   })
 
@@ -129,7 +151,9 @@ describe('cobrar de más', () => {
     await venderACredito(2)
 
     await expect(
-      registrarCobro({ clienteId, monto: '20000.00', medioDePago: 'efectivo' }, null),
+      registrarCobro({ clienteId, monto: '20000.00', medioDePago: 'efectivo' }, null,
+      CONTEXTO_DE_PRUEBA,
+    ),
     ).resolves.toMatchObject({ quedaSaldada: true })
   })
 })
@@ -143,7 +167,9 @@ describe('la deuda después de anular', () => {
   it('anular una venta ya cobrada deja saldo a favor visible', async () => {
     const autor = await usuarioAutenticado('admin')
     const { venta } = await venderACredito(2)
-    await registrarCobro({ clienteId, monto: '20000.00', medioDePago: 'efectivo' }, null)
+    await registrarCobro({ clienteId, monto: '20000.00', medioDePago: 'efectivo' }, null,
+      CONTEXTO_DE_PRUEBA,
+    )
 
     await anularVenta(
       venta.id,
@@ -182,7 +208,8 @@ describe('la cartera', () => {
         hoy: HOY,
       },
       null,
-    )
+    CONTEXTO_DE_PRUEBA,
+  )
 
     const filas = await cartera()
 

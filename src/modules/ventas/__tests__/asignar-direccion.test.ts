@@ -10,7 +10,7 @@ import { registrarVenta } from '@/modules/ventas/venta'
 import { DIAS_MAXIMOS_HACIA_ATRAS } from '@/modules/ventas/venta'
 import { resetDb } from '@/test/db'
 import { enDias, haceDias } from '@/test/dia'
-import { usuarioAutenticado } from '@/test/fixtures'
+import { usuarioAutenticado, CONTEXTO_DE_PRUEBA } from '@/test/fixtures'
 
 const UN_CONTEXTO = { userId: null, rolEjercido: ['admin'], requestId: 'req-de-prueba' }
 
@@ -121,6 +121,7 @@ async function ventaVieja(botellones = { entregados: 0, recibidos: 0 }) {
       hoy: HOY,
     },
     admin.id,
+    CONTEXTO_DE_PRUEBA,
   )
 
   const [unaCasa] = await db

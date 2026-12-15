@@ -4,6 +4,11 @@ import { type Cliente, type Cobro, clientes, cobros } from '@/db/schema'
 import { ErrorDeNegocio } from '@/lib/errors'
 import { aCentavos, aMonto } from './precio'
 import { deudaDe } from './saldo'
+import type { Ejecutor } from '@/db/client'
+import { hoyEnLaPlanta } from '@/lib/dia'
+import type { ContextoDeAuditoria } from '@/modules/authz/audit'
+import { bloquearCuenta, cajaMenorActiva } from '@/modules/gastos/cuentas'
+import { registrarRecaudo } from '@/modules/gastos/libro'
 
 /**
  * Los cobros — RN-VEN-07.
@@ -26,6 +31,14 @@ export interface DatosDeCobro {
   /** Como `'50000.00'`. Se valida contra la deuda real. */
   monto: string
   medioDePago: 'efectivo' | 'transferencia'
+  /**
+   * A qué cuenta entró el abono — RN-GAS-10.
+   *
+   * Obligatoria con `transferencia` y prohibida con `efectivo`, exactamente
+   * igual que en una venta: el efectivo cae en el cajón y no hay nada que
+   * elegir; una transferencia pudo haber llegado a cualquiera de las cuentas.
+   */
+  cuentaId?: string | undefined
   observaciones?: string | undefined
 }
 
@@ -40,6 +53,11 @@ export interface ResultadoDeCobro {
 export async function registrarCobro(
   datos: DatosDeCobro,
   registradoPor: string | null,
+  /*
+   * Viaja hasta acá porque el cobro escribe en el libro de dinero y ese
+   * movimiento se audita dentro de su transacción — ADR-0007.
+   */
+  contexto: ContextoDeAuditoria,
 ): Promise<ResultadoDeCobro> {
   return db.transaction(async (tx) => {
     const [cliente] = await tx.select().from(clientes).where(eq(clientes.id, datos.clienteId))
@@ -87,6 +105,35 @@ export async function registrarCobro(
       })
       .returning()
 
+    /*
+     * ── La plata del abono entra al libro — RN-GAS-10 ──────────────────────
+     *
+     * El segundo puente, y sin él el primero empeora las cosas: cobrar un
+     * crédito bajaría la cartera y la plata no aparecería en ninguna cuenta.
+     * El cliente dejaría de deber y el negocio no tendría dónde contar ese
+     * peso.
+     *
+     * En la misma transacción que el cobro, por el mismo motivo de siempre: si
+     * el recaudo falla, que no quede un abono que nadie respalda.
+     */
+    const cuenta =
+      datos.medioDePago === 'efectivo'
+        ? await cajaMenorDelAbono(datos, tx)
+        : await cuentaDelAbono(datos, tx)
+
+    await registrarRecaudo(
+      tx,
+      {
+        cuentaId: cuenta.id,
+        monto: aMonto(monto),
+        ocurridoEl: hoyEnLaPlanta(),
+        concepto: `Abono de ${cliente.nombre}`,
+        origen: { cobroId: cobro!.id },
+      },
+      registradoPor,
+      contexto,
+    )
+
     const restante = aMonto(aCentavos(deudaActual) - monto)
 
     return {
@@ -113,4 +160,35 @@ export async function cartera(): Promise<{ cliente: Cliente; deuda: string }[]> 
   return conDeuda
     .filter((fila) => aCentavos(fila.deuda) > 0)
     .sort((a, b) => aCentavos(b.deuda) - aCentavos(a.deuda))
+}
+
+/**
+ * El efectivo del abono cae en el cajón, igual que el de una venta.
+ *
+ * Elegir cuenta con efectivo se rechaza en vez de ignorarse: aceptar un dato
+ * que no se va a usar enseña que el formulario miente sobre lo que hace.
+ */
+async function cajaMenorDelAbono(datos: DatosDeCobro, tx: Ejecutor) {
+  if (datos.cuentaId) {
+    throw new ErrorDeNegocio(
+      'CUENTA_SIN_PAGO',
+      422,
+      'el efectivo entra siempre a la caja menor, que es el cajón: no se elige cuenta',
+    )
+  }
+
+  return cajaMenorActiva(tx)
+}
+
+/** La cuenta a la que llegó la transferencia. `bloquearCuenta` exige que esté activa. */
+async function cuentaDelAbono(datos: DatosDeCobro, tx: Ejecutor) {
+  if (!datos.cuentaId) {
+    throw new ErrorDeNegocio(
+      'CUENTA_REQUERIDA',
+      422,
+      'una transferencia entra a alguna cuenta, y cuál es lo que después permite cotejar contra el extracto del banco',
+    )
+  }
+
+  return bloquearCuenta(datos.cuentaId, tx)
 }

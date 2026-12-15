@@ -1,0 +1,60 @@
+meta {
+  name: Una venta por transferencia entra al banco
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/ventas
+  body: json
+}
+
+body:json {
+  {
+    "medioDePago": "transferencia",
+    "canal": "mostrador",
+    "cuentaId": "{{cuentaBancoId}}",
+    "items": [
+      { "productoId": "{{ventasProductoId}}", "cantidad": 1 }
+    ]
+  }
+}
+
+docs {
+  `RN-GAS-10`. La plata de una venta **entra al libro en el mismo acto de
+  vender**, y entra a la cuenta que de verdad la recibió.
+
+  Antes de esto el libro solo lo escribía el módulo de gastos: lo que SALÍA
+  pasaba por ahí, lo que ENTRABA no. El billete quedaba en el cajón sin que el
+  libro se enterara, y contar la caja daba un sobrante del tamaño de las ventas
+  del día — todos los días.
+
+  La cuenta se pide porque el cliente puede transferir a cualquiera de las
+  registradas, y cuál fue es justo el dato que permite cotejar contra el
+  extracto que manda el banco. Sin él, el recaudo entraría «a algún lado» y el
+  día que un banco no cuadre no habría forma de saber cuál.
+
+  :::note[La cuenta NO se guarda en la venta]
+  Vive en el movimiento, y la venta llega a ella por `venta_relacionada`. El
+  mismo dato en dos lugares abriría la puerta a que las dos copias digan cosas
+  distintas — y ahí habría que decidir cuál gana.
+  :::
+
+  Esta carpeta va al final de la colección a propósito: vende, y vender mueve
+  stock. Puesta antes, le correría los números a los pedidos que cuentan el
+  parque.
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("ventaPorTransferenciaId", res.getBody().venta.id);
+}
+
+tests {
+  test("responde 201", function() {
+    expect(res.getStatus()).to.equal(201);
+  });
+
+  test("la venta queda como transferencia", function() {
+    expect(res.getBody().venta.medioDePago).to.equal("transferencia");
+  });
+}

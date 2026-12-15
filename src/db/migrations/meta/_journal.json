@@ -253,6 +253,13 @@
       "when": 1794606400000,
       "tag": "0035_el_arqueo_se_llama_conteo_de_caja",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1794692800000,
+      "tag": "0036_la_venta_y_el_cobro_entran_al_libro",
+      "breakpoints": true
     }
   ]
 }

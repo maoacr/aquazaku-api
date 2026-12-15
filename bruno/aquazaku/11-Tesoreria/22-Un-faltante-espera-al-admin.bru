@@ -12,10 +12,19 @@ post {
 body:json {
   {
     "cuentaId": "{{cajaMenorId}}",
-    "contado": "480000.00",
+    "contado": "{{contadoConFaltante}}",
     "ocurridoEl": "{{hoyEnLaPlanta}}",
     "motivo": "faltan veinte mil y nadie sabe de qué gasto salieron"
   }
+}
+
+script:pre-request {
+  // Veinte mil menos de lo que dice el libro. Calculado por la misma razón que
+  // en el pedido anterior.
+  bru.setVar(
+    "contadoConFaltante",
+    (Number(bru.getVar("cajaMenorSaldoPrevio")) + 500000 - 20000).toFixed(2),
+  );
 }
 
 docs {

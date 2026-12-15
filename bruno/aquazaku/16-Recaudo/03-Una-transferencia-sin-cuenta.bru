@@ -1,0 +1,42 @@
+meta {
+  name: Una transferencia sin cuenta
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/ventas
+  body: json
+}
+
+body:json {
+  {
+    "medioDePago": "transferencia",
+    "canal": "mostrador",
+    "items": [
+      { "productoId": "{{ventasProductoId}}", "cantidad": 1 }
+    ]
+  }
+}
+
+docs {
+  Sin la cuenta, el recaudo entraría a ninguna parte.
+
+  Se rechaza antes de escribir nada: la venta no queda a medias esperando un
+  rollback, y el mensaje dice para qué sirve el dato que falta en vez de limitarse
+  a nombrarlo.
+}
+
+tests {
+  test("responde 422", function() {
+    expect(res.getStatus()).to.equal(422);
+  });
+
+  test("es CUENTA_REQUERIDA", function() {
+    expect(res.getBody().code).to.equal("CUENTA_REQUERIDA");
+  });
+
+  test("y dice para qué sirve: cotejar contra el extracto", function() {
+    expect(res.getBody().mensaje).to.contain("extracto");
+  });
+}

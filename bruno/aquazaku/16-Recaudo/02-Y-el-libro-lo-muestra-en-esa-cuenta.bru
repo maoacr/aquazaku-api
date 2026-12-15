@@ -1,0 +1,37 @@
+meta {
+  name: Y el libro lo muestra en esa cuenta
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/gastos/movimientos?cuentaId={{cuentaBancoId}}
+}
+
+params:query {
+  cuentaId: {{cuentaBancoId}}
+}
+
+docs {
+  La otra mitad: que el recaudo esté **en el libro**, en la cuenta del banco y
+  no en el cajón.
+
+  Es lo que después permite contestar «de dónde salió la plata de hoy»: un total
+  y, debajo, cuánto quedó en efectivo y cuánto en cada cuenta.
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("hay un recaudo de ventas en la cuenta del banco", function() {
+    const recaudos = res.getBody().filter((m) => m.tipoDeIngreso === "recaudo_de_ventas");
+    expect(recaudos.length).to.be.above(0);
+  });
+
+  test("y suma, no resta", function() {
+    const recaudo = res.getBody().find((m) => m.tipoDeIngreso === "recaudo_de_ventas");
+    expect(Number(recaudo.efecto)).to.be.above(0);
+  });
+}
