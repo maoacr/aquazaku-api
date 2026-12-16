@@ -11,6 +11,10 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import postgres from 'postgres'
+import {
+  resolverCredencialDeProduccion,
+  rutaDeLaCredencial,
+} from '../scripts/credencial-de-produccion'
 import { describirConexion } from '../scripts/describir-conexion'
 import { type Ambiente, searchPathFor } from '../src/db/search-path'
 
@@ -58,6 +62,7 @@ import { type Ambiente, searchPathFor } from '../src/db/search-path'
  */
 const args = process.argv.slice(2)
 const useTestDb = args.includes('--test')
+const esProduccion = args.includes('--produccion')
 const schemaArg = args.find((a) => a.startsWith('--schema='))
 
 /**
@@ -93,17 +98,57 @@ if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(targetSchema)) {
   process.exit(1)
 }
 
-const url = useTestDb
-  ? process.env.DATABASE_MIGRATION_URL_TEST
-  : process.env.DATABASE_MIGRATION_URL
-
+/*
+ * ── Producción resuelve su credencial sola ────────────────────────────────
+ *
+ * Con `--produccion` la cadena sale de `~/.config/aquazaku/produccion.env`, una
+ * ruta fija fuera de todos los árboles de git. Antes salía de un
+ * `--env-file-if-exists=.env.produccion.local` relativo al directorio actual, y
+ * eso ataba la credencial al árbol: desde un worktree el archivo no existía, el
+ * flag no avisaba, y la migración se terminaba corriendo desde el árbol que SÍ
+ * tenía la credencial — que era el que no tenía el archivo de la migración.
+ * Ver `scripts/credencial-de-produccion.ts` para el incidente completo.
+ */
+let url: string | undefined
 const faltante = useTestDb ? 'DATABASE_MIGRATION_URL_TEST' : 'DATABASE_MIGRATION_URL'
+
+if (esProduccion) {
+  const resolucion = resolverCredencialDeProduccion({
+    entorno: process.env.DATABASE_MIGRATION_URL,
+    ruta: rutaDeLaCredencial(),
+    leerArchivo: (ruta) => readFileSync(ruta, 'utf8'),
+  })
+
+  if (!resolucion.ok) {
+    console.error(resolucion.motivo)
+    process.exit(1)
+  }
+
+  url = resolucion.credencial.url
+
+  /*
+   * Que el entorno le gane al archivo está bien. Que le gane en silencio
+   * teniendo un archivo con otra cosa adentro es lo que hizo perder una tarde:
+   * alguien arregla el archivo y sigue viendo el valor viejo.
+   */
+  if (resolucion.credencial.ignorado === 'archivo') {
+    console.warn(
+      `⚠ Usando ${faltante} exportado en esta terminal.\n` +
+        `  ${rutaDeLaCredencial()} dice otra cosa y quedó ignorado.\n` +
+        `  Si querías el del archivo:  unset ${faltante}`,
+    )
+  }
+} else {
+  url = useTestDb
+    ? process.env.DATABASE_MIGRATION_URL_TEST
+    : process.env.DATABASE_MIGRATION_URL
+}
 
 if (!url) {
   console.error(
     `✗ Falta ${faltante}.\n` +
       '  Para la base local: copiá .env.example a .env y completalo.\n' +
-      '  Para producción:    pnpm db:migrate:prod (lee .env.produccion.local)',
+      '  Para producción:    pnpm db:migrate:prod',
   )
   process.exit(1)
 }
@@ -122,9 +167,9 @@ try {
 } catch {
   /*
    * El aviso del `export` no es un detalle. Una variable exportada le GANA al
-   * archivo de `--env-file`, así que alguien puede crear un
-   * `.env.produccion.local` perfecto y seguir viendo el valor viejo sin
-   * entender por qué. Pasó dos veces seguidas, con el mismo valor.
+   * archivo, así que alguien puede dejar `~/.config/aquazaku/produccion.env`
+   * perfecto y seguir viendo el valor viejo sin entender por qué. Pasó dos
+   * veces seguidas, con el mismo valor.
    */
   console.error(
     `✗ ${faltante} no es una cadena de conexión válida.\n` +
