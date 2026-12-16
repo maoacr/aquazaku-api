@@ -53,3 +53,15 @@ export const esquemaDeVentasPorProducto = z.object({
   desde: fecha,
   hasta: fecha,
 })
+
+/**
+ * La caja del día — RN-GAS-21.
+ *
+ * Un solo día, y opcional: sin parámetro contesta por HOY, que es la pregunta
+ * del 99 % de las veces —se consulta al cerrar la caja—. Un rango no tendría
+ * sentido acá: «la caja de la semana» no es una caja, es un extracto, y ese
+ * reporte ya existe.
+ */
+export const esquemaDeCajaDelDia = z.object({
+  dia: fecha.optional(),
+})
