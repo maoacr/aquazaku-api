@@ -2299,12 +2299,16 @@ export const tipoDeIngresoEnum = pgEnum('tipo_de_ingreso', [
   'aporte_socio',
   'prestamo',
   /*
-   * El efectivo de las ventas cuando se mete a la caja.
+   * La plata de una venta o del abono de un crédito.
    *
-   * Es un registro de tesorería y NO toca M6: la venta ya quedó escrita cuando
-   * ocurrió, y esto dice en qué cuenta aterrizó la plata, que es un hecho
-   * distinto y posterior. Por eso el libro de dinero y el extracto del contador
-   * son dos libros: uno cuenta documentos, el otro cuenta plata.
+   * Lo escriben `POST /ventas` y `POST /cobros` dentro de su propia
+   * transacción, no `POST /gastos/ingresos` — RN-GAS-21. **No** es un acto
+   * posterior que alguien recuerda: eso decía RN-GAS-10, y se reemplazó el
+   * 15-dic-2026 justamente porque depender de que alguien se acuerde dejaba el
+   * libro mostrando menos plata de la que hay.
+   *
+   * Lo que no cambió: el libro de dinero y el extracto del contador siguen
+   * siendo dos libros. Uno cuenta documentos, el otro cuenta plata.
    */
   'recaudo_de_ventas',
   'devolucion_de_proveedor',

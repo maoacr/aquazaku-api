@@ -2,11 +2,13 @@ import type { FastifyInstance } from 'fastify'
 import { ErrorDeNegocio } from '@/lib/errors'
 import { validar } from '@/lib/http'
 import { requireAuth, requirePermission } from '@/modules/authz/middleware'
+import { cajaDelDia } from './caja-del-dia'
 import { carteraPorEdad } from './cartera'
 import { extracto } from './extracto'
 import { resumenMensual } from './mensual'
 import { ventasPorProducto } from './ventas-por-producto'
 import {
+  esquemaDeCajaDelDia,
   esquemaDeExtracto,
   esquemaDeResumenMensual,
   esquemaDeVentasPorProducto,
@@ -103,6 +105,40 @@ export async function contadorRoutes(app: FastifyInstance): Promise<void> {
         }
         throw err
       }
+    },
+  )
+
+  /**
+   * La caja del día — RN-GAS-21.
+   *
+   * ── Por qué devuelve los dos lados juntos ─────────────────────────────────
+   *
+   * Lo vendido (base devengo) y lo que entró (base caja) son dos números
+   * distintos, y la pregunta del cierre de caja los necesita a los dos. Servir
+   * uno solo obliga a reconstruir el otro de memoria, y ahí nacen las
+   * conclusiones falsas: «vendí 300 y en el cajón hay 180, falta plata» —
+   * cuando 120 se vendieron a crédito.
+   *
+   * ── Bajo `financieros`, como sus hermanas ─────────────────────────────────
+   *
+   * Muestra montos y cuentas. Que el `pos` pueda contrastar SU cajón es una
+   * pregunta legítima y distinta, con otro alcance (RN-GAS-14: el pos solo
+   * opera la caja menor), y ese endpoint no existe porque nadie lo pidió
+   * todavía. Inventarlo ahora sería una ruta sin usuario. Lo que el pos ya
+   * tiene es el conteo de caja, que es el otro extremo del mismo cierre.
+   *
+   * Sin `?dia=`, contesta por hoy en la planta. El día lo pone el servidor
+   * cuando falta: dejar que el browser lo calcule haría que un usuario en otra
+   * zona horaria pidiera un día que no es el del negocio.
+   */
+  app.get(
+    '/reportes/caja-del-dia',
+    { preHandler: [requireAuth, requirePermission('reportes', 'financieros')] },
+    async (req, reply) => {
+      const datos = validar(esquemaDeCajaDelDia, req.query, reply)
+      if (!datos) return
+
+      return await cajaDelDia(datos.dia ?? hoyEnLaPlanta())
     },
   )
 

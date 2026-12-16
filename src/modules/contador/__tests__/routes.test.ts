@@ -1,6 +1,7 @@
 import type { FastifyInstance, InjectOptions } from 'fastify'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp } from '@/app'
+import { hoyEnLaPlanta } from '@/lib/dia'
 import { closeDb, db } from '@/db/client'
 import { clientes, cobros } from '@/db/schema'
 import type { Role } from '@/modules/authz/matrix'
@@ -38,6 +39,54 @@ const comoContador = (pedido: Omit<InjectOptions, 'headers'>) =>
   app.inject({ ...pedido, headers: { cookie: contador.cookie } })
 
 const HOY = new Date().toISOString().slice(0, 10)
+
+/**
+ * La caja del día — RN-GAS-21.
+ *
+ * Lo que se prueba acá es la PUERTA, no la cuenta: que el día opcional lo ponga
+ * el servidor, que un día mal escrito no entre, y que el `pos` no pase. Lo que
+ * suma cada lado vive en `caja-del-dia.test.ts`.
+ */
+describe('GET /reportes/caja-del-dia', () => {
+  it('sin parámetro contesta por hoy', async () => {
+    const res = await comoContador({ method: 'GET', url: '/reportes/caja-del-dia' })
+
+    expect(res.statusCode).toBe(200)
+    /*
+     * Contra el día de la PLANTA, no contra el `HOY` en UTC de más arriba: pasadas
+     * las 19:00 de Bogotá los dos difieren, y el reporte tiene que contestar por
+     * el día del negocio. Comparar contra UTC haría que este test se ponga rojo
+     * todas las noches.
+     */
+    expect(res.json().dia).toBe(hoyEnLaPlanta())
+  })
+
+  it('acepta el día que se le pida', async () => {
+    const res = await comoContador({
+      method: 'GET',
+      url: '/reportes/caja-del-dia?dia=2026-03-04',
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.json().dia).toBe('2026-03-04')
+  })
+
+  /*
+   * Un día mal escrito tiene que rebotar con 400 y no caer en «no hubo nada».
+   * Un vacío plausible es peor que un error: se lee como una respuesta.
+   */
+  it('rechaza un día que no es una fecha', async () => {
+    const res = await comoContador({ method: 'GET', url: '/reportes/caja-del-dia?dia=ayer' })
+
+    expect(res.statusCode).toBe(400)
+  })
+
+  it('el pos no la ve: muestra la plata del negocio', async () => {
+    const res = await como('pos', { method: 'GET', url: '/reportes/caja-del-dia' })
+
+    expect(res.statusCode).toBe(403)
+  })
+})
 
 describe('el extracto', () => {
   it('el contador lo consulta con su rango', async () => {
