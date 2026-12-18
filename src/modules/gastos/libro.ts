@@ -295,6 +295,34 @@ export async function registrarIngreso(
   contexto: ContextoDeAuditoria,
   ejecutor: Ejecutor = db,
 ): Promise<MovimientoDeDinero> {
+  /*
+   * ── El recaudo de ventas no se carga a mano — RN-GAS-21 ──────────────────
+   *
+   * El tipo quedó de cuando el recaudo era un acto posterior que alguien
+   * registraba acá (RN-GAS-10, ⛔ reemplazada el 15-dic-2026). La puerta siguió
+   * abierta después de reemplazarla, y por ahí la misma plata se cuenta dos
+   * veces: la venta ya escribió su `recaudo_de_ventas` en su propia
+   * transacción, y una segunda fila a mano suma de nuevo al saldo de la cuenta
+   * y a «de ventas del día» del cierre, que filtra justamente por este tipo.
+   *
+   * ── Por qué el tipo sigue existiendo ─────────────────────────────────────
+   *
+   * No se saca del enum ni del esquema: lo escribe `registrarRecaudo`, y las
+   * filas cargadas cuando RN-GAS-10 mandaba lo siguen usando y se tienen que
+   * poder leer en el libro con su nombre. Lo que se cierra es poder ELEGIRLO.
+   *
+   * Y se rechaza acá y no en el esquema a propósito: zod devolvería «valor
+   * inválido» sin decir por qué, que es exactamente lo que alguien necesita
+   * saber cuando lo que está haciendo parece razonable.
+   */
+  if (datos.tipoDeIngreso === 'recaudo_de_ventas') {
+    throw new ErrorDeNegocio(
+      'RECAUDO_NO_SE_CARGA_A_MANO',
+      422,
+      'la plata de las ventas entra al libro sola, en la misma transacción que la venta o el cobro. Cargarla acá la contaría dos veces: una en el saldo de la cuenta y otra en «de ventas del día» del cierre de caja. Si lo que entró no es una venta registrada, elegí el origen que corresponda',
+    )
+  }
+
   const centavos = montoValido(datos.monto)
   fechaNoFutura(datos.ocurridoEl)
 
