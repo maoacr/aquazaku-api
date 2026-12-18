@@ -1,7 +1,7 @@
 meta {
   name: Una devolución sana — devolver no es anular
   type: http
-  seq: 28
+  seq: 29
 }
 
 post {
@@ -14,7 +14,8 @@ body:json {
     "lineaId": "{{lineaContadoId}}",
     "cantidad": 1,
     "estadoProducto": "sano",
-    "motivo": "el cliente se llevó dos y una no le entraba en el carro; volvió cerrada"
+    "motivo": "el cliente se llevó dos y una no le entraba en el carro; volvió cerrada",
+    "cuentaId": "{{cajaMenorId}}"
   }
 }
 

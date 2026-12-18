@@ -719,6 +719,8 @@ describe('una devolución deja su propia fila', () => {
         cantidad: 1,
         estadoProducto: 'sano',
         motivo: 'el cliente se llevó dos y una no le entraba en el carro',
+        /* La venta se cobró en el acto: la devolución devuelve la plata — RN-GAS-22. */
+        cuentaId: (await db.select().from(cuentasDeDinero))[0]!.id,
       },
     })
 

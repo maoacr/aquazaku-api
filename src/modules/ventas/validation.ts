@@ -224,6 +224,12 @@ export const esquemaDeDevolucion = z.object({
   cantidad: z.number().int().positive(),
   estadoProducto: z.enum(['sano', 'danado', 'vencido']),
   motivo,
+  /*
+   * De qué cuenta sale la plata que se le devuelve al cliente — RN-GAS-22. La
+   * FORMA se valida acá; que haga falta —o que sobre, en una venta a crédito—
+   * lo decide el servicio, que es el único que sabe cómo se cobró la venta.
+   */
+  cuentaId: z.string().uuid().optional(),
 })
 
 export const esquemaDeCodigo = z

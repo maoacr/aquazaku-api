@@ -473,7 +473,22 @@ export async function ventasRoutes(app: FastifyInstance): Promise<void> {
       if (!datos) return
 
       try {
-        const devolucion = await registrarDevolucion(datos, req.user?.id ?? null)
+        const devolucion = await registrarDevolucion(
+          datos,
+          req.user?.id ?? null,
+          /*
+           * La devolución puede escribir un reembolso en el libro, y ese
+           * movimiento se audita dentro de su transacción — ADR-0007, igual
+           * que la venta y el cobro.
+           */
+          {
+            userId: req.user?.id ?? null,
+            rolEjercido: req.user?.roles ?? [],
+            requestId: String(req.id),
+            ip: req.ip,
+            userAgent: req.headers['user-agent'],
+          },
+        )
 
         /*
          * Una devolución mueve stock y plata: qué línea volvió, cuánta, en qué

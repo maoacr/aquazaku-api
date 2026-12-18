@@ -260,6 +260,13 @@
       "when": 1794692800000,
       "tag": "0036_la_venta_y_el_cobro_entran_al_libro",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797615020694,
+      "tag": "0037_la_devolucion_devuelve_la_plata",
+      "breakpoints": true
     }
   ]
 }

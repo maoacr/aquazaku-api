@@ -41,6 +41,15 @@ export const TIPOS_DE_EGRESO = [
   'mueble',
   'transporte',
   'comision_bancaria',
+  /*
+   * `devolucion_a_cliente` NO está acá, y es a propósito — RN-GAS-22.
+   *
+   * Ese egreso lo escribe `registrarReembolso` desde la transacción de la
+   * devolución. Si estuviera en esta lista, `POST /gastos/egresos` lo aceptaría
+   * y la misma plata saldría dos veces: una con la devolución y otra a mano.
+   * Dejarlo afuera del esquema es lo que cierra esa puerta — el tipo existe en
+   * el enum de la base porque el libro tiene que poder nombrar lo ya escrito.
+   */
   'otro',
 ] as const
 

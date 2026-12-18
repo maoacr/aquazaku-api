@@ -1,0 +1,43 @@
+meta {
+  name: De dónde sale la plata devuelta
+  type: http
+  seq: 27
+}
+
+get {
+  url: {{baseUrl}}/cuentas
+}
+
+docs {
+  `RN-GAS-22`. Las dos devoluciones que siguen son sobre ventas de contado, y
+  desde esta regla una devolución de algo que el cliente ya pagó **devuelve la
+  plata**: escribe un egreso en el libro, en la misma transacción.
+
+  Esa plata sale de una cuenta, y la cuenta se **elige**. Casi siempre es la
+  caja menor —es donde está el efectivo del mostrador— pero puede no alcanzar y
+  entonces sale de la caja mayor, así que el dato viaja en la petición.
+
+  Esta petición existe solo para conseguir ese id. `11-Tesoreria` también llena
+  `cajaMenorId`, pero corre DESPUÉS de esta carpeta: sin esto, la devolución de
+  abajo saldría con 422 `CUENTA_REQUERIDA`.
+
+  Las cuentas no se crean acá: las siembra la migración `0030`.
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    const menor = res.getBody().find((c) => c.tipo === "caja_menor");
+    if (menor) bru.setVar("cajaMenorId", menor.id);
+  }
+}
+
+tests {
+  test("responde 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("la caja menor existe, que es de donde sale lo devuelto", function() {
+    const menor = res.getBody().find((c) => c.tipo === "caja_menor");
+    expect(menor, "sin caja menor, la devolución de contado no tiene de dónde salir").to.exist;
+  });
+}

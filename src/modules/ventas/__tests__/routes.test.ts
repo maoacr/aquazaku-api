@@ -3,7 +3,7 @@ import type { FastifyInstance, InjectOptions } from 'fastify'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp } from '@/app'
 import { closeDb, db } from '@/db/client'
-import { auditLog, clientes, productos, ventas } from '@/db/schema'
+import { auditLog, clientes, cuentasDeDinero, productos, ventas } from '@/db/schema'
 import type { Role } from '@/modules/authz/matrix'
 import { crearLoteConEntrada } from '@/modules/stock/service'
 import { resetDb } from '@/test/db'
@@ -950,6 +950,8 @@ describe('la devolución', () => {
         cantidad: 1,
         estadoProducto: 'sano',
         motivo: 'el cliente pidió de menos de lo que necesitaba',
+        /* La venta se cobró en el acto: la plata tiene que salir de algún lado. */
+        cuentaId: (await db.select().from(cuentasDeDinero))[0]!.id,
       },
     })
 
