@@ -1,10 +1,13 @@
 import { eq, sql } from 'drizzle-orm'
 import { db } from '@/db/client'
-import { type Devolucion, devoluciones, lineasDeVenta, ventas } from '@/db/schema'
+import { type Devolucion, clientes, devoluciones, lineasDeVenta, ventas } from '@/db/schema'
+import type { ContextoDeAuditoria } from '@/modules/authz/audit'
+import { registrarReembolso } from '@/modules/gastos/libro'
 import { ErrorDeNegocio } from '@/lib/errors'
 import { LARGO_MINIMO_MOTIVO, motivoEsSuficiente } from '@/lib/motivos'
 import { descontar, ingresar } from '@/modules/stock/saldo'
 import { aCentavos, aMonto } from './precio'
+import { diaDeLaVenta } from './venta'
 
 /**
  * Devoluciones — RN-VEN-10.
@@ -37,6 +40,18 @@ export interface DatosDeDevolucion {
   cantidad: number
   estadoProducto: 'sano' | 'danado' | 'vencido'
   motivo: string
+  /**
+   * De qué cuenta sale la plata que se le devuelve al cliente — RN-GAS-22.
+   *
+   * **Obligatoria si la venta ya había hecho entrar plata** (efectivo o
+   * transferencia) y **prohibida con crédito**, donde no entró nada y solo baja
+   * la deuda. Es la misma simetría de RN-GAS-21 del lado del ingreso.
+   *
+   * Se elige y no se deduce del recaudo original: casi siempre sale de la caja
+   * menor, pero puede no alcanzar y entonces sale de la caja mayor. Y las
+   * ventas anteriores al 15-dic-2026 no tienen recaudo del que leerla.
+   */
+  cuentaId?: string | undefined
 }
 
 /** Se acredita solo si la venta fue a crédito: de contado ya se pagó en efectivo. */
@@ -50,6 +65,12 @@ export interface ResultadoDeDevolucion {
 export async function registrarDevolucion(
   datos: DatosDeDevolucion,
   registradoPor: string | null,
+  /*
+   * Viaja hasta acá porque la devolución escribe en el libro de dinero y ese
+   * movimiento se audita dentro de su transacción — ADR-0007, igual que la
+   * venta y el cobro.
+   */
+  contexto: ContextoDeAuditoria,
 ): Promise<ResultadoDeDevolucion> {
   if (!motivoEsSuficiente(datos.motivo)) {
     throw new ErrorDeNegocio(
@@ -178,6 +199,48 @@ export async function registrarDevolucion(
       })
       .returning()
 
+    /*
+     * ── Y la plata vuelve — RN-GAS-22 ────────────────────────────────────
+     *
+     * Si la venta ya había hecho entrar plata, la devolución la hace salir, en
+     * esta misma transacción. A crédito no sale nada: nunca entró, y lo que
+     * corresponde es bajarle la deuda, que es `montoAcreditado` de arriba.
+     *
+     * El monto es lo que VALÍA lo devuelto, no `montoAcreditado` — que es
+     * `0.00` justamente en el caso de contado, donde sí hay que devolver plata.
+     */
+    const laVentaCobro = venta!.medioDePago !== 'credito'
+    const valorDevuelto = aMonto(aCentavos(linea.precioFinal) * datos.cantidad)
+
+    if (laVentaCobro) {
+      if (!datos.cuentaId) {
+        throw new ErrorDeNegocio(
+          'CUENTA_REQUERIDA',
+          422,
+          'esa venta se cobró en el acto, así que la devolución tiene que decir de qué cuenta sale la plata que se le devuelve al cliente',
+        )
+      }
+
+      await registrarReembolso(
+        tx,
+        {
+          cuentaId: datos.cuentaId,
+          monto: valorDevuelto,
+          ocurridoEl: diaDeLaVenta(venta!.createdAt),
+              concepto: `Devolución a ${await nombreDeCliente(tx, venta!.clienteId)}`,
+          devolucionId: devolucion!.id,
+        },
+        registradoPor,
+        contexto,
+      )
+    } else if (datos.cuentaId) {
+      throw new ErrorDeNegocio(
+        'CUENTA_SIN_PAGO',
+        422,
+        'esa venta fue a crédito: no entró plata, así que no hay de dónde devolverla. Lo que corresponde es bajarle la deuda, y eso se hace solo',
+      )
+    }
+
     return { devolucion: devolucion!, montoAcreditado, volvioAlStock }
   })
 }
@@ -200,4 +263,13 @@ export async function devolucionesDe(ventaId: string): Promise<Devolucion[]> {
     .from(devoluciones)
     .where(eq(devoluciones.ventaOrigenId, ventaId))
     .orderBy(devoluciones.createdAt)
+}
+
+/** Para que la fila del libro se lea sola: «Devolución a Paula Caja». */
+async function nombreDeCliente(tx: Tx, clienteId: string | null): Promise<string> {
+  if (!clienteId) return 'mostrador'
+
+  const [cliente] = await tx.select().from(clientes).where(eq(clientes.id, clienteId))
+
+  return cliente?.nombre ?? 'mostrador'
 }

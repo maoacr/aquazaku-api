@@ -1,16 +1,7 @@
 import { and, eq, sql } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { closeDb, db } from '@/db/client'
-import {
-  bases,
-  clientes,
-  direcciones,
-  lineasDeVenta,
-  lotes,
-  movimientosBotellon,
-  productos,
-  ventas,
-} from '@/db/schema'
+import { bases, clientes, cuentasDeDinero, direcciones, lineasDeVenta, lotes, movimientosBotellon, productos, ventas } from '@/db/schema'
 import type { UserContext } from '@/modules/authz/can'
 import { crearLoteConEntrada } from '@/modules/stock/service'
 import { anularVenta } from '@/modules/ventas/anulacion'
@@ -486,8 +477,16 @@ describe('lo que la corrección no deja hacer', () => {
       .where(eq(lineasDeVenta.ventaId, venta.id))
 
     await registrarDevolucion(
-      { lineaId: linea!.id, cantidad: 1, estadoProducto: 'sano', motivo: 'vino con el sello roto' },
+      {
+        lineaId: linea!.id,
+        cantidad: 1,
+        estadoProducto: 'sano',
+        motivo: 'vino con el sello roto',
+        /* La venta se cobró en el acto: la devolución devuelve la plata. */
+        cuentaId: (await db.select().from(cuentasDeDinero))[0]!.id,
+      },
       admin.usuario.id,
+      CONTEXTO_DE_PRUEBA,
     )
 
     await expect(corregir(venta.id, como(admin.usuario.id, ['admin']))).rejects.toMatchObject({

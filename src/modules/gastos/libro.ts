@@ -680,6 +680,81 @@ export async function registrarRecaudo(
 }
 
 /**
+ * La plata que vuelve al cliente por una devolución — RN-GAS-22.
+ *
+ * Simétrico a `registrarRecaudo`: si la venta hizo entrar plata, la devolución
+ * la hace salir, y en la MISMA transacción que la devolución. Separarlos
+ * dejaría que alguien registre que el producto volvió y se olvide de la plata,
+ * y entonces el libro diría que hay más de la que hay.
+ *
+ * ── La cuenta se elige, no se deduce ───────────────────────────────────────
+ *
+ * Casi siempre sale de la caja menor, que es donde está el efectivo del
+ * mostrador. Pero puede no alcanzar —una devolución grande a primera hora— y
+ * entonces sale de la caja mayor. Es la misma decisión que se toma al registrar
+ * un gasto.
+ *
+ * Deducirla del recaudo original tampoco serviría para las ventas anteriores al
+ * 15-dic-2026, que no tienen movimiento: no habría de dónde leerla.
+ *
+ * ── Y no puede dejar la cuenta en negativo ─────────────────────────────────
+ *
+ * RN-GAS-03 no tiene excepciones. Si la cuenta elegida no tiene con qué, el
+ * reembolso se rechaza diciendo cuánto hay y cuánto falta: quien opera elige
+ * otra cuenta o traslada plata primero. Permitir el negativo «porque el hecho
+ * ya ocurrió» deja una cuenta que nadie puede explicar después.
+ */
+export async function registrarReembolso(
+  tx: Ejecutor,
+  datos: {
+    cuentaId: string
+    /** Lo que valía lo devuelto: cantidad por precio de la línea. */
+    monto: string
+    ocurridoEl: string
+    /** Qué se lee en la lista: «Devolución a Paula Caja». */
+    concepto: string
+    devolucionId: string
+  },
+  registradoPor: string | null,
+  contexto: ContextoDeAuditoria,
+): Promise<MovimientoDeDinero> {
+  const centavos = montoValido(datos.monto)
+  const cuenta = await bloquearCuenta(datos.cuentaId, tx)
+  const saldo = await saldoDe(datos.cuentaId, tx)
+
+  if (saldo - centavos < 0) {
+    throw new ErrorDeNegocio(
+      'SALDO_INSUFICIENTE',
+      422,
+      `${cuenta.nombre} tiene ${aMonto(saldo)} y la devolución es de ${aMonto(centavos)}. Una caja no queda en negativo: elegí otra cuenta, o trasladá plata a esta antes de registrar la devolución`,
+    )
+  }
+
+  const [movimiento] = await tx
+    .insert(movimientosDeDinero)
+    .values({
+      cuentaId: datos.cuentaId,
+      tipo: 'egreso',
+      tipoDeEgreso: 'devolucion_a_cliente',
+      monto: aMonto(centavos),
+      ocurridoEl: datos.ocurridoEl,
+      concepto: datos.concepto.trim(),
+      devolucionRelacionada: datos.devolucionId,
+      registradoPor,
+    })
+    .returning()
+
+  await auditar(tx, contexto, 'gastos:registrar', movimiento!, {
+    operacion: 'reembolso_de_devolucion',
+    devolucionId: datos.devolucionId,
+    cuenta: cuenta.nombre,
+    saldoResultante: aMonto(await saldoDe(datos.cuentaId, tx)),
+  })
+
+  return movimiento!
+}
+
+/**
  * Anular el recaudo de una venta, desde la transacción que la anula.
  *
  * Una venta anulada no movió plata, así que su recaudo tampoco puede seguir

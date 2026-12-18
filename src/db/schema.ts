@@ -2286,6 +2286,15 @@ export const tipoDeEgresoEnum = pgEnum('tipo_de_egreso', [
    */
   'comision_bancaria',
   /*
+   * La plata que vuelve al cliente cuando devuelve algo que ya pagó —
+   * RN-GAS-22.
+   *
+   * Tipo propio y no `otro`: es la única salida de caja que no es un gasto del
+   * negocio sino la reversa de un ingreso, y mezclarla con los gastos haría que
+   * «en qué se fue la plata este mes» cuente como consumo algo que nunca lo fue.
+   */
+  'devolucion_a_cliente',
+  /*
    * Queda para revisión del admin, igual que `causa_descarte.otro`. Existe
    * porque la alternativa es peor: sin un lugar donde caiga lo que no encaja,
    * el gasto no se registra, y entonces la caja deja de cuadrar contra la plata
@@ -2519,6 +2528,27 @@ export const movimientosDeDinero = pgTable(
       onDelete: 'restrict',
     }),
 
+    /* ── Contexto del reembolso: la plata que SALE por una devolución ── */
+    /**
+     * La devolución que hizo volver esta plata al cliente — RN-GAS-22.
+     *
+     * Cuelga de la DEVOLUCIÓN y no de la venta, aunque la venta sea el hecho
+     * que uno nombraría primero. Dos razones, y las dos son de integridad:
+     *
+     * - `movimientos_dinero_un_recaudo_por_venta` es un índice único
+     *   parcial sobre `venta_relacionada`. Un egreso que llevara esa columna
+     *   chocaría contra el recaudo de la misma venta, y el reembolso no podría
+     *   escribirse nunca.
+     * - De una venta puede volver producto más de una vez, y cada devolución es
+     *   su propio hecho con su propia plata. Colgado de la venta no habría
+     *   forma de decir cuál reembolso corresponde a cuál devolución.
+     *
+     * La venta se alcanza igual: la devolución la referencia.
+     */
+    devolucionRelacionada: uuid('devolucion_relacionada').references(() => devoluciones.id, {
+      onDelete: 'restrict',
+    }),
+
     /* ── Contexto del traslado. Lo escribe el tramo 2 ── */
     /** Agrupa las dos patas del mismo traslado. Sin tabla: son dos filas. */
     trasladoId: uuid('traslado_id'),
@@ -2584,6 +2614,29 @@ export const movimientosDeDinero = pgTable(
       'movimientos_dinero_recaudo_de_una_sola_cosa',
       sql`NOT (${t.ventaRelacionada} IS NOT NULL AND ${t.cobroRelacionado} IS NOT NULL)`,
     ),
+    /*
+     * El reembolso es un EGRESO y nada más — RN-GAS-22. Simétrico al recaudo:
+     * un ingreso que apuntara a una devolución sería plata entrando porque el
+     * cliente devolvió algo, que no significa nada.
+     */
+    check(
+      'movimientos_dinero_reembolso_solo_en_egresos',
+      sql`${t.tipo} = 'egreso' OR ${t.devolucionRelacionada} IS NULL`,
+    ),
+    /*
+     * Y lleva su tipo. Sin esto, un egreso podría apuntar a una devolución y
+     * decir que es `transporte`, y «en qué se fue la plata» contaría como
+     * consumo algo que fue la reversa de un ingreso.
+     */
+    check(
+      'movimientos_dinero_reembolso_con_su_tipo',
+      /*
+       * El `::text` no es adorno: la migración agrega el valor al enum y crea
+       * este CHECK en la misma transacción, y Postgres no deja usar un valor de
+       * enum recién agregado ahí mismo. Comparado como texto, sí.
+       */
+      sql`(${t.devolucionRelacionada} IS NOT NULL) = (${t.tipoDeEgreso}::text = 'devolucion_a_cliente')`,
+    ),
     /* Proveedor, factura y clasificación son del gasto y de nada más. */
     check(
       'movimientos_dinero_datos_de_egreso_solo_en_egresos',
@@ -2643,6 +2696,10 @@ export const movimientosDeDinero = pgTable(
     uniqueIndex('movimientos_dinero_un_recaudo_por_cobro')
       .on(t.cobroRelacionado)
       .where(sql`${t.cobroRelacionado} IS NOT NULL AND NOT ${t.anulado}`),
+    /* Y un reembolso vivo por devolución, por lo mismo — RN-GAS-22. */
+    uniqueIndex('movimientos_dinero_un_reembolso_por_devolucion')
+      .on(t.devolucionRelacionada)
+      .where(sql`${t.devolucionRelacionada} IS NOT NULL AND NOT ${t.anulado}`),
     /* Para responder «de dónde salió la plata de hoy» sin recorrer el libro. */
     index('movimientos_dinero_recaudo_por_dia_idx')
       .on(t.ocurridoEl, t.cuentaId)

@@ -478,6 +478,7 @@ describe('las dos bases: devengo y caja', () => {
         estadoProducto: 'danado',
       },
       null,
+      UN_CONTEXTO,
     )
 
     const { totales } = await extracto(SIEMPRE)
@@ -509,6 +510,7 @@ describe('las dos bases: devengo y caja', () => {
         estadoProducto: 'danado',
       },
       null,
+      UN_CONTEXTO,
     )
 
     const { totales } = await extracto(SIEMPRE)
@@ -536,6 +538,7 @@ describe('las dos bases: devengo y caja', () => {
         estadoProducto: 'danado',
       },
       null,
+      UN_CONTEXTO,
     )
 
     expect((await extracto(SIEMPRE)).totales.devengado.resultado).toBe('70000.00')
@@ -563,8 +566,11 @@ describe('las dos bases: devengo y caja', () => {
         cantidad: 2,
         motivo: 'El cliente pagó en efectivo y devolvió dos botellones el mismo día',
         estadoProducto: 'sano',
+        /* La venta se cobró en el acto, así que la plata tiene de dónde salir. */
+        cuentaId: cajaId,
       },
       null,
+      UN_CONTEXTO,
     )
 
     const { totales } = await extracto(SIEMPRE)

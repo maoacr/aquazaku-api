@@ -939,6 +939,6 @@ async function cuentaQueRecibe(
 }
 
 /** El día de la planta en que ocurrió la venta, que es por el que se lee el libro. */
-function diaDeLaVenta(createdAt: Date): string {
+export function diaDeLaVenta(createdAt: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: ZONA_DE_LA_PLANTA }).format(createdAt)
 }

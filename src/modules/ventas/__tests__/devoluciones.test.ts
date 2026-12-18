@@ -1,8 +1,18 @@
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { closeDb, db } from '@/db/client'
-import { clientes, lineasDeVenta, lotes, movimientosStock, productos } from '@/db/schema'
+import {
+  clientes,
+  cuentasDeDinero,
+  movimientosDeDinero,
+  lineasDeVenta,
+  lotes,
+  movimientosStock,
+  productos,
+} from '@/db/schema'
 import type { UserContext } from '@/modules/authz/can'
+import { hoyEnLaPlanta } from '@/lib/dia'
+import { registrarEgreso } from '@/modules/gastos/libro'
 import { crearLoteConEntrada } from '@/modules/stock/service'
 import { anularVenta } from '@/modules/ventas/anulacion'
 import { registrarDevolucion } from '@/modules/ventas/devoluciones'
@@ -24,6 +34,8 @@ const HOY = '2026-08-26'
 const MOTIVO = 'el cliente dijo que el agua tenía mal sabor'
 
 let productoId: string
+/** De dónde sale la plata del reembolso — RN-GAS-22. */
+let cajaMenorId: string
 let clienteId: string
 let direccionId: string
 
@@ -64,6 +76,9 @@ beforeEach(async () => {
     .returning()
   clienteId = cliente!.id
   direccionId = await direccionDe(clienteId)
+
+  const [caja] = await db.select().from(cuentasDeDinero)
+  cajaMenorId = caja!.id
 })
 
 afterAll(async () => {
@@ -96,8 +111,9 @@ describe('el producto sano vuelve al stock', () => {
     expect(await saldo()).toBe(95)
 
     const { volvioAlStock } = await registrarDevolucion(
-      { lineaId, cantidad: 2, estadoProducto: 'sano', motivo: MOTIVO },
+      { lineaId, cantidad: 2, estadoProducto: 'sano', motivo: MOTIVO, cuentaId: cajaMenorId },
       null,
+      CONTEXTO_DE_PRUEBA,
     )
 
     expect(volvioAlStock).toBe(true)
@@ -119,8 +135,9 @@ describe('lo que no se puede vender entra y sale', () => {
     const antes = await saldo()
 
     const { volvioAlStock } = await registrarDevolucion(
-      { lineaId, cantidad: 2, estadoProducto: 'danado', motivo: MOTIVO },
+      { lineaId, cantidad: 2, estadoProducto: 'danado', motivo: MOTIVO, cuentaId: cajaMenorId },
       null,
+      CONTEXTO_DE_PRUEBA,
     )
 
     expect(volvioAlStock).toBe(false)
@@ -139,8 +156,15 @@ describe('lo que no se puede vender entra y sale', () => {
     const { lineaId } = await venderCinco()
 
     await registrarDevolucion(
-      { lineaId, cantidad: 1, estadoProducto: 'vencido', motivo: 'llegó pasado de fecha' },
+      {
+        lineaId,
+        cantidad: 1,
+        estadoProducto: 'vencido',
+        motivo: 'llegó pasado de fecha',
+        cuentaId: cajaMenorId,
+      },
       null,
+      CONTEXTO_DE_PRUEBA,
     )
 
     const [descarte] = await db
@@ -165,8 +189,10 @@ describe('la plata', () => {
     expect(await deudaDe(clienteId)).toBe('50000.00')
 
     const { montoAcreditado } = await registrarDevolucion(
+      /* Sin `cuentaId`: a crédito no entró plata, así que no hay de dónde sacarla. */
       { lineaId, cantidad: 2, estadoProducto: 'sano', motivo: MOTIVO },
       null,
+      CONTEXTO_DE_PRUEBA,
     )
 
     expect(montoAcreditado).toBe('20000.00')
@@ -177,8 +203,9 @@ describe('la plata', () => {
     const { lineaId } = await venderCinco()
 
     const { montoAcreditado } = await registrarDevolucion(
-      { lineaId, cantidad: 2, estadoProducto: 'sano', motivo: MOTIVO },
+      { lineaId, cantidad: 2, estadoProducto: 'sano', motivo: MOTIVO, cuentaId: cajaMenorId },
       null,
+      CONTEXTO_DE_PRUEBA,
     )
 
     expect(montoAcreditado).toBe('0.00')
@@ -190,16 +217,16 @@ describe('lo que la devolución no deja hacer', () => {
     const { lineaId } = await venderCinco()
 
     await expect(
-      registrarDevolucion({ lineaId, cantidad: 9, estadoProducto: 'sano', motivo: MOTIVO }, null),
+      registrarDevolucion({ lineaId, cantidad: 9, estadoProducto: 'sano', motivo: MOTIVO, cuentaId: cajaMenorId }, null, CONTEXTO_DE_PRUEBA),
     ).rejects.toMatchObject({ code: 'DEVUELVE_DE_MAS' })
   })
 
   it('devolver de a poco hasta pasarse tampoco', async () => {
     const { lineaId } = await venderCinco()
-    await registrarDevolucion({ lineaId, cantidad: 3, estadoProducto: 'sano', motivo: MOTIVO }, null)
+    await registrarDevolucion({ lineaId, cantidad: 3, estadoProducto: 'sano', motivo: MOTIVO, cuentaId: cajaMenorId }, null, CONTEXTO_DE_PRUEBA)
 
     await expect(
-      registrarDevolucion({ lineaId, cantidad: 3, estadoProducto: 'sano', motivo: MOTIVO }, null),
+      registrarDevolucion({ lineaId, cantidad: 3, estadoProducto: 'sano', motivo: MOTIVO, cuentaId: cajaMenorId }, null, CONTEXTO_DE_PRUEBA),
     ).rejects.toMatchObject({ code: 'DEVUELVE_DE_MAS' })
   })
 
@@ -218,7 +245,7 @@ describe('lo que la devolución no deja hacer', () => {
     )
 
     await expect(
-      registrarDevolucion({ lineaId, cantidad: 1, estadoProducto: 'sano', motivo: MOTIVO }, null),
+      registrarDevolucion({ lineaId, cantidad: 1, estadoProducto: 'sano', motivo: MOTIVO, cuentaId: cajaMenorId }, null, CONTEXTO_DE_PRUEBA),
     ).rejects.toMatchObject({ code: 'VENTA_ANULADA' })
   })
 
@@ -226,7 +253,119 @@ describe('lo que la devolución no deja hacer', () => {
     const { lineaId } = await venderCinco()
 
     await expect(
-      registrarDevolucion({ lineaId, cantidad: 1, estadoProducto: 'sano', motivo: 'x' }, null),
+      registrarDevolucion({ lineaId, cantidad: 1, estadoProducto: 'sano', motivo: 'x' }, null, CONTEXTO_DE_PRUEBA),
     ).rejects.toMatchObject({ code: 'MOTIVO_REQUERIDO' })
   })
+})
+
+/**
+ * La plata vuelve al cliente — RN-GAS-22.
+ *
+ * Simétrico al recaudo de RN-GAS-21: si la venta hizo entrar plata, la
+ * devolución la hace salir, en la misma transacción. Antes de esto una
+ * devolución de contado movía el inventario y nada más: el billete se quedaba
+ * en el cajón y el libro decía que seguía ahí.
+ */
+describe('el reembolso', () => {
+  const reembolsoDe = async (devolucionId: string) => {
+    const [movimiento] = await db
+      .select()
+      .from(movimientosDeDinero)
+      .where(eq(movimientosDeDinero.devolucionRelacionada, devolucionId))
+
+    return movimiento
+  }
+
+  it('sale de la cuenta elegida, por lo que valía lo devuelto', async () => {
+    const { lineaId } = await venderCinco('efectivo')
+
+    const { devolucion } = await registrarDevolucion(
+      { lineaId, cantidad: 2, estadoProducto: 'sano', motivo: MOTIVO, cuentaId: cajaMenorId },
+      null,
+      CONTEXTO_DE_PRUEBA,
+    )
+
+    const reembolso = await reembolsoDe(devolucion.id)
+
+    expect(reembolso!.tipo).toBe('egreso')
+    expect(reembolso!.tipoDeEgreso).toBe('devolucion_a_cliente')
+    expect(reembolso!.monto).toBe('20000.00')
+    expect(reembolso!.cuentaId).toBe(cajaMenorId)
+  })
+
+  /* A crédito nunca entró plata: lo que corresponde es bajar la deuda. */
+  it('no existe cuando la venta fue a crédito', async () => {
+    const { lineaId } = await venderCinco('credito')
+
+    const { devolucion } = await registrarDevolucion(
+      { lineaId, cantidad: 2, estadoProducto: 'sano', motivo: MOTIVO },
+      null,
+      CONTEXTO_DE_PRUEBA,
+    )
+
+    expect(await reembolsoDe(devolucion.id)).toBeUndefined()
+  })
+
+  it('sin decir de qué cuenta sale, se rechaza', async () => {
+    const { lineaId } = await venderCinco('efectivo')
+
+    await expect(
+      registrarDevolucion(
+        { lineaId, cantidad: 2, estadoProducto: 'sano', motivo: MOTIVO },
+        null,
+        CONTEXTO_DE_PRUEBA,
+      ),
+    ).rejects.toMatchObject({ code: 'CUENTA_REQUERIDA', status: 422 })
+  })
+
+  it('con cuenta en una venta a crédito también se rechaza', async () => {
+    const { lineaId } = await venderCinco('credito')
+
+    await expect(
+      registrarDevolucion(
+        { lineaId, cantidad: 2, estadoProducto: 'sano', motivo: MOTIVO, cuentaId: cajaMenorId },
+        null,
+        CONTEXTO_DE_PRUEBA,
+      ),
+    ).rejects.toMatchObject({ code: 'CUENTA_SIN_PAGO', status: 422 })
+  })
+
+  /*
+   * RN-GAS-03 no tiene excepciones, tampoco acá. Se saca la plata que la venta
+   * metió y se intenta devolver más de lo que quedó: el rechazo dice el camino
+   * —otra cuenta, o trasladar primero— en vez de dejar la caja en negativo.
+   */
+  it('no deja la cuenta en negativo', async () => {
+    const { lineaId } = await venderCinco('efectivo')
+
+    await registrarEgreso(
+      {
+        cuentaId: cajaMenorId,
+        tipoDeEgreso: 'transporte',
+        monto: (await saldoDeLaCaja()).toString(),
+        ocurridoEl: hoyEnLaPlanta(),
+        concepto: 'se vació la caja a propósito',
+      },
+      null,
+      CONTEXTO_DE_PRUEBA,
+    )
+
+    await expect(
+      registrarDevolucion(
+        { lineaId, cantidad: 2, estadoProducto: 'sano', motivo: MOTIVO, cuentaId: cajaMenorId },
+        null,
+        CONTEXTO_DE_PRUEBA,
+      ),
+    ).rejects.toMatchObject({ code: 'SALDO_INSUFICIENTE', status: 422 })
+  })
+
+  /** El saldo de la caja menor, en pesos enteros, para poder vaciarla. */
+  async function saldoDeLaCaja(): Promise<number> {
+    const [fila] = await db
+      .select({ saldo: sql<string>`coalesce(sum(${movimientosDeDinero.efecto}), 0)` })
+      .from(movimientosDeDinero)
+      .where(eq(movimientosDeDinero.cuentaId, cajaMenorId))
+
+    return Number(fila!.saldo)
+  }
 })
