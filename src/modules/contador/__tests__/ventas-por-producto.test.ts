@@ -1,7 +1,7 @@
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { closeDb, db } from '@/db/client'
-import { clientes, lineasDeVenta, lotes, productos, ventas } from '@/db/schema'
+import { clientes, devoluciones, lineasDeVenta, lotes, productos, ventas } from '@/db/schema'
 import { ErrorDeNegocio } from '@/lib/errors'
 import { ventasPorProducto } from '@/modules/contador/ventas-por-producto'
 import { resetDb } from '@/test/db'
@@ -353,5 +353,78 @@ describe('qué ventas cuentan', () => {
     expect(filas).toHaveLength(1)
     expect(filas[0]!.unidades).toBe(4)
     expect(filas[0]!.monto).toBe('40000.00')
+  })
+})
+
+/**
+ * ── Lo devuelto no se vendió — RN-CON-11 ────────────────────────────────────
+ *
+ * Este reporte sumaba las líneas y nada más, así que un botellón que el cliente
+ * devolvió seguía contando como vendido. Al lado del «Vendido en el período»
+ * del tablero —que sí resta— daban dos cifras distintas de lo mismo, y dos
+ * cifras que no coinciden obligan a desconfiar de las dos.
+ *
+ * Se resta por la fecha de la DEVOLUCIÓN y no la de la venta, que es el mismo
+ * criterio del extracto: el hecho cuenta en el período en que ocurrió.
+ */
+describe('lo devuelto no se cuenta como vendido', () => {
+  const devolver = async (ventaId: string, cantidad: number, fecha: string) => {
+    const [linea] = await db.select().from(lineasDeVenta).where(eq(lineasDeVenta.ventaId, ventaId))
+
+    await db.insert(devoluciones).values({
+      ventaOrigenId: ventaId,
+      lineaId: linea!.id,
+      cantidad,
+      estadoProducto: 'sano',
+      motivo: 'El cliente devolvió lo que le sobró del pedido y volvió a la planta',
+      montoAcreditado: '0.00',
+      createdAt: new Date(fecha),
+    })
+  }
+
+  it('resta las unidades y la plata de lo que volvió', async () => {
+    const venta = await ventaDe(botellon, loteBotellon, {
+      fecha: '2026-06-10T10:00:00-05:00',
+      cantidad: 5,
+      precioUnitario: '10000.00',
+    })
+    await devolver(venta.id, 2, '2026-06-11T10:00:00-05:00')
+
+    const [fila] = await ventasPorProducto({ desde: '2026-06-01', hasta: '2026-06-30' })
+
+    expect(fila!.unidades).toBe(3)
+    expect(fila!.monto).toBe('30000.00')
+  })
+
+  /*
+   * `montoAcreditado` es `0.00` acá a propósito: es lo que vale una devolución
+   * de una venta de contado, donde no hay deuda que bajar. Si el reporte mirara
+   * esa columna en vez de lo que valía lo devuelto, no restaría nada — que es
+   * exactamente el defecto que tenía el extracto.
+   */
+  it('resta aunque no se le haya acreditado nada al cliente', async () => {
+    const venta = await ventaDe(botellon, loteBotellon, {
+      fecha: '2026-06-10T10:00:00-05:00',
+      cantidad: 4,
+      precioUnitario: '10000.00',
+    })
+    await devolver(venta.id, 1, '2026-06-10T15:00:00-05:00')
+
+    const [fila] = await ventasPorProducto({ desde: '2026-06-01', hasta: '2026-06-30' })
+
+    expect(fila!.monto).toBe('30000.00')
+  })
+
+  it('una devolución de otro mes no toca este rango', async () => {
+    const venta = await ventaDe(botellon, loteBotellon, {
+      fecha: '2026-06-10T10:00:00-05:00',
+      cantidad: 5,
+      precioUnitario: '10000.00',
+    })
+    await devolver(venta.id, 2, '2026-07-02T10:00:00-05:00')
+
+    const [fila] = await ventasPorProducto({ desde: '2026-06-01', hasta: '2026-06-30' })
+
+    expect(fila!.unidades).toBe(5)
   })
 })

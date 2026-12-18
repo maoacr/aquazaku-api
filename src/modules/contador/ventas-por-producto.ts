@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, lte, sql } from 'drizzle-orm'
 import { db } from '@/db/client'
-import { lineasDeVenta, productos, ventas } from '@/db/schema'
+import { devoluciones, lineasDeVenta, productos, ventas } from '@/db/schema'
 import { diaEnLaPlanta } from '@/lib/dia'
 import { ErrorDeNegocio } from '@/lib/errors'
 import { aCentavos, aMonto } from '@/modules/ventas/precio'
@@ -76,8 +76,32 @@ export async function ventasPorProducto({
    * Se reusa la expresión en el ORDER BY, así que vive en una constante: dos
    * copias de la misma suma es una invitación a que una cambie sin la otra.
    */
-  const unidades = sql<string>`sum(${lineasDeVenta.cantidad})`
-  const monto = sql<string>`sum(${lineasDeVenta.precioFinal} * ${lineasDeVenta.cantidad})`
+  /*
+   * ── Lo devuelto no se vendió — RN-CON-11 ──────────────────────────────────
+   *
+   * Se descuenta lo que volvió, por subconsulta y no por `join`: una línea
+   * puede tener varias devoluciones, y unirlas multiplicaría la fila, así que
+   * `sum(cantidad)` contaría la línea entera una vez por devolución.
+   *
+   * Se descuenta por lo que VALÍA lo devuelto —cantidad por precio de la
+   * línea— y no por `montoAcreditado`, que es `0.00` en una venta de contado
+   * porque no hay deuda que bajar. Mirar esa columna no restaría nada, que es
+   * el defecto que tenía el extracto.
+   *
+   * Y cuenta en el período de la DEVOLUCIÓN, no en el de la venta: es el mismo
+   * criterio del extracto, el hecho cae el día que ocurrió. Corolario asumido:
+   * un producto que solo tuvo devoluciones en el rango, sin ventas, no aparece
+   * en este reporte — no hay fila donde restarlas.
+   */
+  const devueltas = sql`coalesce((
+    select sum(${devoluciones.cantidad})
+    from ${devoluciones}
+    where ${devoluciones.lineaId} = ${lineasDeVenta.id}
+      and ${diaEnLaPlanta(devoluciones.createdAt)} between ${desde} and ${hasta}
+  ), 0)`
+
+  const unidades = sql<string>`sum(${lineasDeVenta.cantidad} - ${devueltas})`
+  const monto = sql<string>`sum(${lineasDeVenta.precioFinal} * (${lineasDeVenta.cantidad} - ${devueltas}))`
 
   const filas = await db
     .select({
