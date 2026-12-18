@@ -1,10 +1,16 @@
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { closeDb, db } from '@/db/client'
-import { clientes, cobros, cuentasDeDinero, proveedores } from '@/db/schema'
+import { clientes, cobros, cuentasDeDinero, lineasDeVenta, productos, proveedores } from '@/db/schema'
 import { crearInsumo } from '@/modules/insumos/service'
 import { registrarCompra } from '@/modules/proveedores/compras'
 import { hoyEnLaPlanta } from '@/lib/dia'
 import { registrarSaldoInicial } from '@/modules/gastos/libro'
+import { crearLoteConEntrada } from '@/modules/stock/service'
+import { registrarDevolucion } from '@/modules/ventas/devoluciones'
+import { registrarCobro } from '@/modules/ventas/cobros'
+import { registrarVenta } from '@/modules/ventas/venta'
+import { direccionDe } from '@/test/fixtures'
 import { resetDb } from '@/test/db'
 import { extracto } from '@/modules/contador/extracto'
 
@@ -50,6 +56,9 @@ let proveedorId: string
 let tapaId: string
 /** La caja de la que sale la plata de las compras — RN-GAS-11. */
 let cajaId: string
+/** Lo que hace falta para vender de verdad, y no por `insert` — ver «las dos bases». */
+let productoId: string
+let direccionId: string
 
 beforeEach(async () => {
   await resetDb()
@@ -75,9 +84,43 @@ beforeEach(async () => {
   tapaId = (await crearInsumo({ codigo: 'TAPA', nombre: 'Tapa de botellón', minimo: 200 }, UN_CONTEXTO)).id
 
   /*
+   * ── La venta se registra con el servicio, no con un `insert` ──────────────
+   *
+   * El primer intento de este archivo insertaba en `ventas` directo, y la base
+   * lo rechazó: `venta_de_producto_tiene_lineas` exige que un total salga de
+   * algún lado. Buen trigger — un total sin líneas no es una venta, es un
+   * número. Así que hace falta un producto con stock y una dirección, que es
+   * lo mínimo para que `registrarVenta` acepte.
+   *
+   * Los precios son de $10.000 redondos a propósito: las aserciones de abajo
+   * hablan de clasificación —qué base toca cada hecho—, y un precio con
+   * centavos haría leer aritmética en vez de la regla que se está probando.
+   */
+  const [producto] = await db
+    .insert(productos)
+    .values({
+      codigo: 'BOT_20L',
+      nombre: 'Recarga de botellón de 20 L',
+      presentacion: 'botellon',
+      contenidoMl: 20000,
+      unidades: 1,
+      precioResidencial: '10000.00',
+      precioComercial: '10000.00',
+      precioMinimo: '8000.00',
+    })
+    .returning()
+  productoId = producto!.id
+
+  await crearLoteConEntrada(
+    { productoId, fechaEmpaque: hoyEnLaPlanta(), cantidad: 100, tipo: 'produccion', registradoPor: null },
+    db,
+  )
+  direccionId = await direccionDe(clienteId)
+
+  /*
    * Desde M17 una compra de contado descuenta de una cuenta (RN-GAS-11), así
    * que la caja necesita con qué pagar. El extracto no mira el libro de dinero
-   * —son dos libros distintos, RN-GAS-10— pero la compra no se puede registrar
+   * —son dos libros distintos, RN-GAS-21— pero la compra no se puede registrar
    * sin cuenta, y es la compra lo que este archivo necesita para probar.
    */
   const [caja] = await db.select().from(cuentasDeDinero)
@@ -110,8 +153,9 @@ describe('el rango de fechas', () => {
     const r = await extracto({ desde: DESDE, hasta: HASTA })
 
     expect(r.movimientos).toHaveLength(0)
-    expect(r.totales.entradas).toBe('0.00')
-    expect(r.totales.salidas).toBe('0.00')
+    expect(r.totales.caja.entradas).toBe('0.00')
+    expect(r.totales.caja.salidas).toBe('0.00')
+    expect(r.totales.devengado.ingresos).toBe('0.00')
   })
 
   /*
@@ -152,7 +196,9 @@ describe('los cinco movimientos caen en una sola vista — RN-CON-04', () => {
     expect(r.movimientos[0]!.tipo).toBe('compra')
     expect(r.movimientos[0]!.signo).toBe(-1)
     expect(r.movimientos[0]!.contraparte).toBe('Plásticos del Caribe')
-    expect(r.totales.salidas).toBe('120000.00')
+    // De contado: se causó el costo y la plata salió, en el mismo acto.
+    expect(r.totales.caja.salidas).toBe('120000.00')
+    expect(r.totales.devengado.egresos).toBe('120000.00')
   })
 
   it('un cobro entra como ENTRADA, con su cliente', async () => {
@@ -163,7 +209,7 @@ describe('los cinco movimientos caen en una sola vista — RN-CON-04', () => {
     expect(r.movimientos[0]!.tipo).toBe('cobro')
     expect(r.movimientos[0]!.signo).toBe(1)
     expect(r.movimientos[0]!.contraparte).toBe('Panadería del Centro')
-    expect(r.totales.entradas).toBe('80000.00')
+    expect(r.totales.caja.entradas).toBe('80000.00')
   })
 
   it('vienen ordenados por fecha, que es como se concilia', async () => {
@@ -192,10 +238,20 @@ describe('los cinco movimientos caen en una sola vista — RN-CON-04', () => {
 })
 
 /**
- * ── El extracto cuadra, o dice que no cuadra — RN-CON-03 ───────────────────
+ * ── Cómo entró la plata, no si la suma cierra — RN-CON-03 ──────────────────
+ *
+ * Este bloque se llamaba «el cuadre» y afirmaba que el extracto se verifica
+ * contra su propia descomposición. No se verificaba: el `cuadra` que probaba
+ * comparaba dos cifras calculadas sobre el MISMO conjunto de filas, así que la
+ * igualdad era tautológica y nunca pudo dar `false`. Con `medio_de_pago` en
+ * `NOT NULL` en las tres tablas, tampoco había cómo construir el caso.
+ *
+ * Lo que sí tiene sentido probar es la descomposición: que de lo que entró a
+ * caja se sepa cuánto fue efectivo y cuánto transferencia. El cuadre de verdad
+ * es contra el libro de dinero, y no vive en este archivo.
  */
-describe('el cuadre', () => {
-  it('las entradas se descomponen por medio de pago, y la suma cierra', async () => {
+describe('cómo entró la plata a caja', () => {
+  it('las entradas de caja se descomponen en efectivo y transferencia', async () => {
     await db.insert(cobros).values([
       { clienteId, monto: '30000.00', medioDePago: 'efectivo' },
       { clienteId, monto: '70000.00', medioDePago: 'transferencia' },
@@ -203,20 +259,19 @@ describe('el cuadre', () => {
 
     const r = await extracto(SIEMPRE)
 
-    expect(r.totales.entradas).toBe('100000.00')
-    expect(r.totales.porMedioDePago.efectivo).toBe('30000.00')
-    expect(r.totales.porMedioDePago.transferencia).toBe('70000.00')
-    expect(r.totales.cuadra).toBe(true)
+    expect(r.totales.caja.entradas).toBe('100000.00')
+    expect(r.totales.caja.porMedioDePago.efectivo).toBe('30000.00')
+    expect(r.totales.caja.porMedioDePago.transferencia).toBe('70000.00')
   })
 
-  it('el neto es entradas menos salidas', async () => {
+  it('el neto de caja es lo que entró menos lo que salió', async () => {
     await db.insert(cobros).values({ clienteId, monto: '200000.00', medioDePago: 'efectivo' })
     await unaCompra('500.00')
 
     const r = await extracto(SIEMPRE)
 
     // 200.000 de cobro − 50.000 de compra (100 × 500)
-    expect(r.totales.neto).toBe('150000.00')
+    expect(r.totales.caja.neto).toBe('150000.00')
   })
 })
 
@@ -242,8 +297,8 @@ describe('el filtro por tipo', () => {
 
     const r = await extracto({ ...SIEMPRE, tipos: ['cobro'] })
 
-    expect(r.totales.entradas).toBe('80000.00')
-    expect(r.totales.salidas).toBe('0.00')
+    expect(r.totales.caja.entradas).toBe('80000.00')
+    expect(r.totales.caja.salidas).toBe('0.00')
   })
 })
 
@@ -305,5 +360,145 @@ describe('el orden del extracto es total', () => {
 
     const ids = movimientos.map((m) => m.documentoId)
     expect(ids).toEqual([...ids].sort())
+  })
+})
+
+/**
+ * ── Las dos bases: devengo y caja — RN-GAS-21 ───────────────────────────────
+ *
+ * El extracto contesta DOS preguntas que no se responden con el mismo número:
+ * cuánto se facturó (base devengo) y cuánta plata se movió (base caja). El
+ * encabezado de `extracto.ts` ya lo advertía —«Sumarlos como si fueran lo mismo
+ * daría el doble»— y el total lo hacía igual: la venta a crédito entraba con
+ * `signo: 1` y su cobro también, los dos al mismo acumulador.
+ *
+ * Medido contra `aquazaku_dev` antes de escribir esto: $665.000 vendidos a
+ * crédito con sus cobros ya registrados daban $1.330.000 de entradas. Sobre una
+ * operación de $2,9 M, el «Neto del período» del tablero estaba inflado 23 %.
+ * Acá los montos son redondos para que se lea la regla y no la aritmética.
+ *
+ * Lo que fija este bloque es que cada hecho aporte a la base que le
+ * corresponde, y SOLO a esa. Es la distinción que RN-GAS-21 llama «las dos
+ * preguntas que hay que poder contestar por separado».
+ */
+describe('las dos bases: devengo y caja', () => {
+  /** Deja al cliente debiendo `cantidad × $10.000`. */
+  const venderACredito = (cantidad: number) =>
+    registrarVenta(
+      { medioDePago: 'credito', clienteId, direccionId, items: [{ productoId, cantidad }], hoy: hoyEnLaPlanta() },
+      null,
+      UN_CONTEXTO,
+    )
+
+  const venderDeContado = (cantidad: number) =>
+    registrarVenta(
+      { medioDePago: 'efectivo', clienteId, direccionId, items: [{ productoId, cantidad }], hoy: hoyEnLaPlanta() },
+      null,
+      UN_CONTEXTO,
+    )
+
+  /*
+   * ── El test que faltaba ───────────────────────────────────────────────────
+   *
+   * Los dos tests de cuadre que ya existían insertaban cobros SIN su venta —un
+   * escenario que `cobros.ts` rechaza en producción, porque no se puede cobrar
+   * una deuda que no nació de una venta a crédito. Por eso nunca tocaron este
+   * caso, que es el único en que las dos bases se separan de verdad.
+   */
+  it('una venta a crédito y su cobro no se cuentan dos veces', async () => {
+    await venderACredito(5) // $50.000
+    await registrarCobro({ clienteId, monto: '50000.00', medioDePago: 'efectivo' }, null, UN_CONTEXTO)
+
+    const { totales } = await extracto(SIEMPRE)
+
+    // Se facturó 50.000, una vez.
+    expect(totales.devengado.ingresos).toBe('50000.00')
+    // Y entró 50.000, una vez: el cobro. La venta a crédito no movió plata.
+    expect(totales.caja.entradas).toBe('50000.00')
+  })
+
+  it('la venta a crédito es devengo y todavía no es caja', async () => {
+    await venderACredito(10)
+
+    const { totales } = await extracto(SIEMPRE)
+
+    expect(totales.devengado.ingresos).toBe('100000.00')
+    expect(totales.caja.entradas).toBe('0.00')
+  })
+
+  /*
+   * La de contado es el caso que confunde: aporta a las DOS bases por el mismo
+   * monto, y es correcto. Se facturó y la plata entró, en el mismo acto.
+   */
+  it('la venta de contado es devengo y es caja, por el mismo monto', async () => {
+    await venderDeContado(5)
+
+    const { totales } = await extracto(SIEMPRE)
+
+    expect(totales.devengado.ingresos).toBe('50000.00')
+    expect(totales.caja.entradas).toBe('50000.00')
+  })
+
+  it('un cobro parcial entra a caja sin volver a facturar nada', async () => {
+    await venderACredito(8) // $80.000
+    await registrarCobro({ clienteId, monto: '30000.00', medioDePago: 'efectivo' }, null, UN_CONTEXTO)
+
+    const { totales } = await extracto(SIEMPRE)
+
+    expect(totales.devengado.ingresos).toBe('80000.00')
+    expect(totales.caja.entradas).toBe('30000.00')
+  })
+
+  /*
+   * ── La devolución no mueve caja, y el código ya lo sabía ───────────────────
+   *
+   * `extracto.ts` le pone `medioDePago: null` con un comentario que dice
+   * «acredita contra la deuda, no mueve caja» — y después la metía a `salidas`
+   * igual. Acá queda fijado de qué lado cae.
+   *
+   * ── Cae en `egresos`, y NO le resta a `ingresos` ──────────────────────────
+   *
+   * El título decía «baja lo facturado», y el cuerpo nunca afirmó eso: la
+   * devolución entra al devengo con `signo: -1`, que es lo que la manda a
+   * `egresos`. El `resultado` sale igual por los dos caminos —90.000 − 20.000
+   * son 70.000 se reste arriba o se sume abajo—, pero «Se facturó» queda en
+   * 90.000 y no en 70.000. Es una decisión de qué significa cada cifra, no un
+   * detalle de implementación, y acá solo se fija la que el código tiene.
+   */
+  it('la devolución entra al devengo como egreso y no toca la caja', async () => {
+    const { venta } = await venderACredito(9) // $90.000
+    const [linea] = await db.select().from(lineasDeVenta).where(eq(lineasDeVenta.ventaId, venta.id))
+
+    await registrarDevolucion(
+      {
+        lineaId: linea!.id,
+        cantidad: 2,
+        motivo: 'Llegaron dos botellones con la tapa rota y el cliente los devolvió',
+        estadoProducto: 'danado',
+      },
+      null,
+    )
+
+    const { totales } = await extracto(SIEMPRE)
+
+    expect(totales.devengado.egresos).toBe('20000.00')
+    expect(totales.caja.salidas).toBe('0.00')
+  })
+
+  /*
+   * El resultado devengado y el neto de caja son números DISTINTOS sobre los
+   * mismos hechos, y tienen que poder divergir. Que diverjan es la prueba de
+   * que son dos preguntas y no dos nombres de la misma.
+   */
+  it('el resultado devengado y el neto de caja divergen, y está bien', async () => {
+    await venderACredito(20) // $200.000 facturados, nada cobrado
+    await unaCompra('300.00') // 100 × 300 = $30.000, de contado
+
+    const { totales } = await extracto(SIEMPRE)
+
+    // Devengo: se facturó 200.000 y se causó un costo de 30.000.
+    expect(totales.devengado.resultado).toBe('170000.00')
+    // Caja: no entró nada todavía, y salieron los 30.000 de la compra.
+    expect(totales.caja.neto).toBe('-30000.00')
   })
 })
