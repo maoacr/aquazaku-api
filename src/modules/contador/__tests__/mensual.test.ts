@@ -106,8 +106,8 @@ describe('una fila por mes', () => {
     const meses = await resumenMensual({ desde: '2026-06', hasta: '2026-07' })
 
     expect(meses.map((m) => m.mes)).toEqual(['2026-06', '2026-07'])
-    expect(meses[0]!.totales.entradas).toBe('100000.00')
-    expect(meses[1]!.totales.entradas).toBe('250000.00')
+    expect(meses[0]!.totales.caja.entradas).toBe('100000.00')
+    expect(meses[1]!.totales.caja.entradas).toBe('250000.00')
   })
 
   /*
@@ -123,7 +123,7 @@ describe('una fila por mes', () => {
     const meses = await resumenMensual({ desde: '2026-06', hasta: '2026-08' })
 
     expect(meses.map((m) => m.mes)).toEqual(['2026-06', '2026-07', '2026-08'])
-    expect(meses[1]!.totales.entradas).toBe('0.00')
+    expect(meses[1]!.totales.caja.entradas).toBe('0.00')
   })
 
   it('cruza el fin de año sin saltearse diciembre ni enero', async () => {
@@ -146,7 +146,7 @@ describe('el mes entra ENTERO', () => {
 
     const [julio] = await resumenMensual({ desde: '2026-07', hasta: '2026-07' })
 
-    expect(julio!.totales.entradas).toBe('30000.00')
+    expect(julio!.totales.caja.entradas).toBe('30000.00')
   })
 
   it('febrero termina el 28, y en bisiesto el 29', async () => {
@@ -154,7 +154,7 @@ describe('el mes entra ENTERO', () => {
 
     const [feb] = await resumenMensual({ desde: '2024-02', hasta: '2024-02' })
 
-    expect(feb!.totales.entradas).toBe('50000.00')
+    expect(feb!.totales.caja.entradas).toBe('50000.00')
   })
 
   it('lo del mes siguiente NO se cuela', async () => {
@@ -162,7 +162,7 @@ describe('el mes entra ENTERO', () => {
 
     const [julio] = await resumenMensual({ desde: '2026-07', hasta: '2026-07' })
 
-    expect(julio!.totales.entradas).toBe('0.00')
+    expect(julio!.totales.caja.entradas).toBe('0.00')
   })
 })
 

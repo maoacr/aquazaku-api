@@ -99,7 +99,7 @@ describe('el extracto', () => {
 
     expect(res.statusCode).toBe(200)
     expect(res.json().movimientos).toHaveLength(1)
-    expect(res.json().totales.entradas).toBe('80000.00')
+    expect(res.json().totales.caja.entradas).toBe('80000.00')
   })
 
   it('filtra por tipo, separados por coma', async () => {

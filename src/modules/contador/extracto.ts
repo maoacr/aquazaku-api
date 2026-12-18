@@ -34,6 +34,21 @@ export type TipoDeMovimiento = 'venta' | 'recargo' | 'cobro' | 'devolucion' | 'c
 
 const TODOS: TipoDeMovimiento[] = ['venta', 'recargo', 'cobro', 'devolucion', 'compra']
 
+/**
+ * La base contable a la que aporta un hecho — RN-GAS-21.
+ *
+ * `devengo` cuenta documentos: qué se facturó y qué se causó, el día que
+ * ocurrió. `caja` cuenta plata: qué se movió de verdad.
+ *
+ * Es una LISTA y no un valor porque hay hechos que son los dos a la vez. Una
+ * venta de contado se factura y la plata entra en el mismo acto, así que aporta
+ * a las dos bases por el mismo monto. Una venta a crédito aporta solo a
+ * `devengo`; su cobro, meses después, aporta solo a `caja`. Ahí está todo el
+ * asunto: con un solo acumulador esos dos hechos se suman y la misma plata se
+ * cuenta dos veces.
+ */
+export type BaseContable = 'devengo' | 'caja'
+
 export interface Movimiento {
   fecha: string
   tipo: TipoDeMovimiento
@@ -43,18 +58,55 @@ export interface Movimiento {
   /** `+1` entra plata, `−1` sale. */
   signo: 1 | -1
   medioDePago: 'efectivo' | 'transferencia' | 'credito' | null
+  /**
+   * A qué bases aporta. Viaja en la fila y no se deduce del `tipo` afuera:
+   * quien lee el extracto tiene que poder ver por qué un movimiento entró a un
+   * total y no al otro, sin reconstruir la regla.
+   */
+  bases: BaseContable[]
   /** RN-CON-06: de cualquier fila se llega al documento. */
   documentoId: string
   detalle: string | null
 }
 
+/**
+ * Los dos totales, uno por base — RN-GAS-21.
+ *
+ * ── Por qué no hay un «neto» a secas ───────────────────────────────────────
+ *
+ * Había uno, y era la resta de un acumulador que mezclaba las dos bases: las
+ * ventas entraban con `signo: 1` y los cobros también, así que una venta a
+ * crédito y su cobro posterior sumaban dos veces. Medido contra la base de
+ * desarrollo: $665.000 vendidos a crédito y ya cobrados daban $1.330.000 de
+ * entradas, y el tablero mostraba un «Neto del período» inflado 23 %.
+ *
+ * No se arregla eligiendo una de las dos bases: las dos preguntas son legítimas
+ * y se necesitan por separado. Lo que no se puede es tenerlas bajo una sola
+ * etiqueta que no dice cuál es.
+ */
 export interface Totales {
-  entradas: string
-  salidas: string
-  neto: string
-  porMedioDePago: { efectivo: string; transferencia: string; credito: string }
-  /** RN-CON-03: `false` si la descomposición no suma al total. */
-  cuadra: boolean
+  /** Lo que se facturó y lo que se causó, el día que ocurrió. No es plata. */
+  devengado: {
+    ingresos: string
+    egresos: string
+    /** `ingresos − egresos`. Es margen del período, no plata disponible. */
+    resultado: string
+    /** De los ingresos, cuánto se pactó a crédito y por lo tanto no entró. */
+    aCredito: string
+  }
+  /** La plata que se movió de verdad en el período. */
+  caja: {
+    entradas: string
+    salidas: string
+    /** `entradas − salidas`. Esto sí es plata. */
+    neto: string
+    /**
+     * Cómo entró. Solo efectivo y transferencia: el crédito no es una forma de
+     * que entre plata, es la promesa de que va a entrar — y vive arriba, en
+     * `devengado.aCredito`.
+     */
+    porMedioDePago: { efectivo: string; transferencia: string }
+  }
 }
 
 export interface Extracto {
@@ -140,6 +192,12 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
         monto: f.total,
         signo: 1,
         medioDePago: f.medioDePago,
+        /*
+         * A crédito se facturó pero no entró un peso: la plata llega después,
+         * con el cobro, y es ESE hecho el que toca la caja. De contado son las
+         * dos cosas en el mismo acto.
+         */
+        bases: f.medioDePago === 'credito' ? ['devengo'] : ['devengo', 'caja'],
         documentoId: f.id,
         detalle: tipo === 'recargo' ? 'Recargo por daño a una base' : null,
       })
@@ -179,6 +237,12 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
         monto: f.monto,
         signo: 1,
         medioDePago: f.medioDePago,
+        /*
+         * Solo caja. La venta que originó esta deuda ya se facturó cuando
+         * ocurrió —puede haber sido hace tres meses— y volver a contarla acá es
+         * exactamente el doble conteo que este módulo tenía.
+         */
+        bases: ['caja'],
         documentoId: f.id,
         detalle: f.observaciones,
       })
@@ -213,6 +277,8 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
          * caja. Ponerle uno inventado descuadraría la descomposición.
          */
         medioDePago: null,
+        /* Solo devengo, por lo mismo que dice el comentario de arriba. */
+        bases: ['devengo'],
         documentoId: f.id,
         detalle: f.motivo,
       })
@@ -242,6 +308,21 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
         monto: f.total,
         signo: -1,
         medioDePago: f.medioDePago,
+        /*
+         * Simétrico a la venta: a crédito se causó el costo pero la plata no
+         * salió todavía.
+         *
+         * ── Lo que esto NO arregla ───────────────────────────────────────────
+         *
+         * Cuando esa compra a crédito se pague, el pago no aparece por ningún
+         * lado: el extracto filtra por `estado = 'recibida'` y no existe un
+         * movimiento de tipo «pago de compra». Así que la salida de caja de una
+         * compra a crédito queda invisible acá. Hoy no se nota porque RN-PRO-06
+         * dice que la operación paga todo de contado y el CHECK
+         * `compras_contado_nace_pagada` lo sostiene, pero es un hueco conocido
+         * y no una propiedad del diseño.
+         */
+        bases: f.medioDePago === 'credito' ? ['devengo'] : ['devengo', 'caja'],
         documentoId: f.id,
         detalle: null,
       })
@@ -255,48 +336,83 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
 }
 
 /**
- * ── El total cuadra, o dice que no — RN-CON-03 ──────────────────────────────
+ * ── Un total por base, y ninguno que las mezcle — RN-GAS-21 ────────────────
  *
  * Los totales se calculan sobre lo FILTRADO, no sobre el período entero. Un
  * total que no corresponde a las filas visibles es peor que no mostrarlo: nadie
  * lo verifica sumando a mano.
  *
+ * Cada movimiento declara sus `bases` y esta función solo las obedece. La regla
+ * de qué base le toca a qué hecho vive junto al hecho, arriba, donde se lee el
+ * `medioDePago` que la decide — no acá, donde habría que reconstruirla a partir
+ * del `tipo`.
+ *
+ * ── Ya no hay `cuadra` ──────────────────────────────────────────────────────
+ *
+ * Había un `cuadra` que comparaba la descomposición por medio de pago contra el
+ * total de entradas, y RN-CON-03 lo presentaba como la verificación del
+ * extracto. Nunca verificó nada: las dos cifras se calculaban sobre el mismo
+ * conjunto de filas, así que la igualdad era tautológica. Se comprobó en el
+ * esquema — `medio_de_pago` es `NOT NULL` en `ventas`, `cobros` y `compras`,
+ * así que no existe ninguna entrada sin medio que pudiera descuadrarla.
+ *
+ * Un guardia que no puede fallar es peor que ninguno: ocupa el lugar del que sí
+ * haría falta, y el tablero pintaba un aviso rojo que no podía encenderse. El
+ * cuadre de verdad es contra el libro de dinero —plata contra plata— y ese es
+ * otro trabajo, no una comparación de esta suma consigo misma.
+ *
  * Todo en centavos enteros. Sumar `Number('12000.50')` acumula error de coma
  * flotante y aparece un descuadre de un centavo que nadie puede explicar.
  */
 export function sumar(movimientos: Movimiento[]): Totales {
-  let entradas = 0
-  let salidas = 0
-  const porMedio = { efectivo: 0, transferencia: 0, credito: 0 }
+  const devengado = { ingresos: 0, egresos: 0, aCredito: 0 }
+  const caja = { entradas: 0, salidas: 0, efectivo: 0, transferencia: 0 }
 
   for (const m of movimientos) {
     const centavos = aCentavos(m.monto)
 
-    if (m.signo === 1) {
-      entradas += centavos
-      if (m.medioDePago) porMedio[m.medioDePago] += centavos
-    } else {
-      salidas += centavos
+    if (m.bases.includes('devengo')) {
+      if (m.signo === 1) {
+        devengado.ingresos += centavos
+        if (m.medioDePago === 'credito') devengado.aCredito += centavos
+      } else {
+        devengado.egresos += centavos
+      }
+    }
+
+    if (m.bases.includes('caja')) {
+      if (m.signo === 1) {
+        caja.entradas += centavos
+        /*
+         * El `credito` no puede caer acá: un movimiento a crédito no lleva la
+         * base `caja`. Si algún día llevara, este `if` lo dejaría fuera del
+         * desglose y las dos cifras dejarían de coincidir en silencio — por eso
+         * se enumeran los dos medios que entran en vez de indexar con el valor.
+         */
+        if (m.medioDePago === 'efectivo') caja.efectivo += centavos
+        if (m.medioDePago === 'transferencia') caja.transferencia += centavos
+      } else {
+        caja.salidas += centavos
+      }
     }
   }
 
-  /*
-   * La descomposición solo cubre las ENTRADAS con medio de pago. Una devolución
-   * no lo tiene —acredita contra la deuda, no mueve caja— y por eso no entra en
-   * la verificación: exigirle uno sería inventarlo.
-   */
-  const desglosado = porMedio.efectivo + porMedio.transferencia + porMedio.credito
-
   return {
-    entradas: aMonto(entradas),
-    salidas: aMonto(salidas),
-    neto: aMonto(entradas - salidas),
-    porMedioDePago: {
-      efectivo: aMonto(porMedio.efectivo),
-      transferencia: aMonto(porMedio.transferencia),
-      credito: aMonto(porMedio.credito),
+    devengado: {
+      ingresos: aMonto(devengado.ingresos),
+      egresos: aMonto(devengado.egresos),
+      resultado: aMonto(devengado.ingresos - devengado.egresos),
+      aCredito: aMonto(devengado.aCredito),
     },
-    cuadra: desglosado === entradas,
+    caja: {
+      entradas: aMonto(caja.entradas),
+      salidas: aMonto(caja.salidas),
+      neto: aMonto(caja.entradas - caja.salidas),
+      porMedioDePago: {
+        efectivo: aMonto(caja.efectivo),
+        transferencia: aMonto(caja.transferencia),
+      },
+    },
   }
 }
 
