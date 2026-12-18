@@ -13,7 +13,7 @@ import { CONTEXTO_DE_PRUEBA, crearUsuario, direccionDe } from '@/test/fixtures'
 import { haceDias } from '@/test/dia'
 
 /**
- * La plata que entra por vender también pasa por el libro — RN-GAS-10.
+ * La plata que entra por vender también pasa por el libro — RN-GAS-21.
  *
  * ── Qué se vigila acá ───────────────────────────────────────────────────────
  *

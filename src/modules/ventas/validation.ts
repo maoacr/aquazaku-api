@@ -43,7 +43,7 @@ export const esquemaDeVenta = z.object({
 
   medioDePago: z.enum(['efectivo', 'transferencia', 'credito']),
   /*
-   * A qué cuenta entró la plata — RN-GAS-10. La FORMA se valida acá; que sea
+   * A qué cuenta entró la plata — RN-GAS-21. La FORMA se valida acá; que sea
    * obligatoria con transferencia y prohibida con efectivo o crédito lo decide
    * el servicio, que es quien conoce la regla: una regla, un lugar.
    */

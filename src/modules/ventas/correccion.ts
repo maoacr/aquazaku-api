@@ -110,7 +110,7 @@ export async function corregirVenta(
     await devolverElProductoALosLotes(tx, ventaId, usuario.id)
 
     /*
-     * ── Y el recaudo de la vieja también vuelve — RN-GAS-10 ─────────────────
+     * ── Y el recaudo de la vieja también vuelve — RN-GAS-21 ─────────────────
      *
      * Corregir no es editar: anula la venta vieja y registra una nueva. La
      * plata tiene que seguir el mismo camino, o quedarían DOS recaudos vivos
