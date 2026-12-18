@@ -1,6 +1,14 @@
 import { and, asc, eq, gte, lte, sql } from 'drizzle-orm'
 import { db } from '@/db/client'
-import { clientes, cobros, compras, devoluciones, proveedores, ventas } from '@/db/schema'
+import {
+  clientes,
+  cobros,
+  compras,
+  devoluciones,
+  lineasDeVenta,
+  proveedores,
+  ventas,
+} from '@/db/schema'
 import { diaEnLaPlanta } from '@/lib/dia'
 import { ErrorDeNegocio } from '@/lib/errors'
 import { aCentavos, aMonto } from '@/modules/ventas/precio'
@@ -288,12 +296,32 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
       .select({
         id: devoluciones.id,
         fecha: devoluciones.createdAt,
-        monto: devoluciones.montoAcreditado,
+        /*
+         * ── Lo que VALÍA lo devuelto, no lo que se le acreditó — RN-CON-11 ──
+         *
+         * Acá estaba `montoAcreditado`, y eso vale `0.00` cuando la venta fue
+         * de contado: no hay deuda que bajar porque ya se pagó. La fila salía
+         * como «Devolución … −$ 0» y «Se facturó» seguía contando la venta
+         * entera, con el producto ya de vuelta en la planta.
+         *
+         * Son dos preguntas distintas: cuánto valía lo que volvió, y cuánto se
+         * le bajó al cliente de lo que debe. El devengo usa la primera; la
+         * segunda vive en la cartera y en `montoAcreditado`, que no se toca.
+         *
+         * ── Lo que esto NO arregla ──────────────────────────────────────────
+         *
+         * La plata de una devolución de contado no vuelve al cliente: el
+         * sistema no tiene cómo devolverla, así que la caja no se mueve y los
+         * billetes siguen en el cajón. Lo facturado ya dice la verdad; la caja
+         * todavía no.
+         */
+        monto: sql<string>`(${devoluciones.cantidad} * ${lineasDeVenta.precioFinal})::text`,
         motivo: devoluciones.motivo,
         cliente: clientes.nombre,
       })
       .from(devoluciones)
       .innerJoin(ventas, eq(ventas.id, devoluciones.ventaOrigenId))
+      .innerJoin(lineasDeVenta, eq(lineasDeVenta.id, devoluciones.lineaId))
       .leftJoin(clientes, eq(clientes.id, ventas.clienteId))
       .where(enRango(devoluciones.createdAt))
       // Orden total, por lo mismo que los cobros — RN-VEN-19.
@@ -304,7 +332,7 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
         fecha: iso(f.fecha),
         tipo: 'devolucion',
         contraparte: f.cliente,
-        monto: f.monto ?? '0.00',
+        monto: f.monto,
         signo: -1,
         /*
          * Sin medio de pago: una devolución acredita contra la deuda, no mueve

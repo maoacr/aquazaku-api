@@ -542,6 +542,44 @@ describe('las dos bases: devengo y caja', () => {
   })
 
   /*
+   * ── La de contado también resta, aunque no acredite deuda ─────────────────
+   *
+   * El extracto usaba `montoAcreditado` como monto de la devolución, y eso vale
+   * `0.00` cuando la venta fue de contado: no hay deuda que bajar. La fila
+   * aparecía en la tabla como «Devolución … −$ 0» y «Se facturó» seguía
+   * contando la venta entera, con el producto ya de vuelta en la planta.
+   *
+   * Lo facturado y lo acreditado son dos preguntas: una es cuánto valía lo que
+   * volvió, la otra cuánto se le bajó al cliente de lo que debe. El devengo usa
+   * la primera.
+   */
+  it('la devolución de una venta de contado también resta, aunque no acredite deuda', async () => {
+    const { venta } = await venderDeContado(5) // $50.000
+    const [linea] = await db.select().from(lineasDeVenta).where(eq(lineasDeVenta.ventaId, venta.id))
+
+    await registrarDevolucion(
+      {
+        lineaId: linea!.id,
+        cantidad: 2,
+        motivo: 'El cliente pagó en efectivo y devolvió dos botellones el mismo día',
+        estadoProducto: 'sano',
+      },
+      null,
+    )
+
+    const { totales } = await extracto(SIEMPRE)
+
+    expect(totales.devengado.ingresos).toBe('30000.00')
+    expect(totales.devengado.devoluciones).toBe('20000.00')
+    /*
+     * Y la caja NO se toca: el sistema todavía no tiene cómo devolver plata.
+     * Los $50.000 siguen en el cajón. Eso es un hueco conocido, no un descuido
+     * de este test: acá queda fijado que hoy es así.
+     */
+    expect(totales.caja.entradas).toBe('50000.00')
+  })
+
+  /*
    * El resultado devengado y el neto de caja son números DISTINTOS sobre los
    * mismos hechos, y tienen que poder divergir. Que diverjan es la prueba de
    * que son dos preguntas y no dos nombres de la misma.
