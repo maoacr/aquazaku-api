@@ -202,7 +202,8 @@ describe('el pos registra gastos en la caja menor', () => {
         pedido: {
           method: 'POST' as const,
           url: '/gastos/ingresos',
-          payload: { cuentaId: cajaMenor, tipoDeIngreso: 'recaudo_de_ventas', monto: '1000', ocurridoEl: HOY, concepto: 'efectivo del día' },
+          /* `aporte_socio` y no un recaudo: ese no entra a mano — RN-GAS-21. */
+          payload: { cuentaId: cajaMenor, tipoDeIngreso: 'aporte_socio', monto: '1000', ocurridoEl: HOY, concepto: 'aporte del socio' },
         },
         accion: 'registrar',
       },

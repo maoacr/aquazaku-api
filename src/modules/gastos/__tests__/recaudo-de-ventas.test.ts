@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from '@/db/client'
 import { cuentasDeDinero, movimientosDeDinero, productos } from '@/db/schema'
+import { registrarIngreso } from '@/modules/gastos/libro'
 import { crearLoteConEntrada } from '@/modules/stock/service'
 import { anularVenta } from '@/modules/ventas/anulacion'
 import { registrarCobro } from '@/modules/ventas/cobros'
@@ -333,5 +334,89 @@ describe('corregir una venta mueve su recaudo', () => {
     expect(recaudoNuevo!.anulado).toBe(false)
     expect(recaudoNuevo!.monto).toBe(nueva.total)
     expect(recaudoNuevo!.id).not.toBe(viejo!.id)
+  })
+})
+
+/**
+ * ── Y tampoco se carga a mano — RN-GAS-21 ───────────────────────────────────
+ *
+ * El tipo `recaudo_de_ventas` quedó de cuando el recaudo era un acto posterior
+ * que alguien registraba (RN-GAS-10, ⛔ reemplazada el 15-dic-2026). La puerta
+ * siguió abierta después: `POST /gastos/ingresos` lo aceptaba y la pantalla lo
+ * ofrecía, así que cargar el efectivo del día a mano contaba la misma plata dos
+ * veces — en el saldo de la cuenta, y en «de ventas del día» de la caja del
+ * día, que filtra justamente por ese tipo.
+ *
+ * El tipo NO se saca del enum: lo escribe el camino automático, y las filas
+ * viejas cargadas cuando RN-GAS-10 mandaba lo siguen usando y se tienen que
+ * poder leer. Lo que se cierra es poder elegirlo.
+ */
+describe('el recaudo no se registra a mano', () => {
+  it('cargarlo como ingreso se rechaza, y dice por qué', async () => {
+    await expect(
+      registrarIngreso(
+        {
+          cuentaId: cajaMenorId,
+          tipoDeIngreso: 'recaudo_de_ventas',
+          monto: '50000.00',
+          ocurridoEl: haceDias(0),
+          concepto: 'efectivo del día',
+        },
+        null,
+        CONTEXTO_DE_PRUEBA,
+      ),
+    ).rejects.toMatchObject({ code: 'RECAUDO_NO_SE_CARGA_A_MANO', status: 422 })
+  })
+
+  it('y no deja nada escrito', async () => {
+    await registrarIngreso(
+      {
+        cuentaId: cajaMenorId,
+        tipoDeIngreso: 'aporte_socio',
+        monto: '50000.00',
+        ocurridoEl: haceDias(0),
+        concepto: 'plata del socio',
+      },
+      null,
+      CONTEXTO_DE_PRUEBA,
+    ).catch(() => undefined)
+
+    await expect(
+      registrarIngreso(
+        {
+          cuentaId: cajaMenorId,
+          tipoDeIngreso: 'recaudo_de_ventas',
+          monto: '70000.00',
+          ocurridoEl: haceDias(0),
+          concepto: 'efectivo del día',
+        },
+        null,
+        CONTEXTO_DE_PRUEBA,
+      ),
+    ).rejects.toThrow()
+
+    const movimientos = await db
+      .select()
+      .from(movimientosDeDinero)
+      .where(eq(movimientosDeDinero.tipoDeIngreso, 'recaudo_de_ventas'))
+
+    expect(movimientos).toHaveLength(0)
+  })
+
+  /* Los otros cuatro orígenes siguen entrando: no se cerró la pantalla entera. */
+  it('los demás orígenes se siguen pudiendo cargar', async () => {
+    const movimiento = await registrarIngreso(
+      {
+        cuentaId: cajaMenorId,
+        tipoDeIngreso: 'aporte_socio',
+        monto: '50000.00',
+        ocurridoEl: haceDias(0),
+        concepto: 'plata del socio',
+      },
+      null,
+      CONTEXTO_DE_PRUEBA,
+    )
+
+    expect(movimiento.tipoDeIngreso).toBe('aporte_socio')
   })
 })

@@ -88,10 +88,15 @@ describe('el saldo es la suma del libro, no una columna', () => {
     await registrarIngreso(
       {
         cuentaId: cajaMenor,
-        tipoDeIngreso: 'recaudo_de_ventas',
+        /*
+         * Un aporte y no un recaudo de ventas: ese no se puede cargar a mano
+         * desde que la venta escribe el suyo sola — RN-GAS-21. Acá hace falta
+         * un ingreso cualquiera, no uno en particular.
+         */
+        tipoDeIngreso: 'aporte_socio',
         monto: '250000',
         ocurridoEl: HOY,
-        concepto: 'el efectivo del lunes',
+        concepto: 'el aporte del lunes',
       },
       null,
       UN_CONTEXTO,
