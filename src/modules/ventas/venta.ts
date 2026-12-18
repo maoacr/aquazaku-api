@@ -105,7 +105,7 @@ export interface DatosDeVenta {
 
   medioDePago: 'efectivo' | 'transferencia' | 'credito'
   /**
-   * A qué cuenta entró la plata — RN-GAS-10.
+   * A qué cuenta entró la plata — RN-GAS-21.
    *
    * Obligatoria con `transferencia`: el cliente puede transferir a cualquiera
    * de las cuentas registradas, y cuál fue es justo el dato que después permite
@@ -468,7 +468,7 @@ export async function registrarVentaEn(
   }
 
   /*
-   * ── A qué cuenta entra la plata — RN-GAS-10 ──────────────────────────────
+   * ── A qué cuenta entra la plata — RN-GAS-21 ──────────────────────────────
    *
    * Se resuelve ANTES de escribir, por el mismo motivo que el crédito: si la
    * cuenta no sirve, que no quede una venta a medias esperando el rollback.
@@ -594,7 +594,7 @@ export async function registrarVentaEn(
    * y no toca el parque.
    */
   /*
-   * ── La plata entra al libro, en la MISMA transacción — RN-GAS-10 ─────────
+   * ── La plata entra al libro, en la MISMA transacción — RN-GAS-21 ─────────
    *
    * El espejo de la compra con su egreso. Antes de esto, el billete quedaba en
    * el cajón y el libro no se enteraba: contar la caja daba un sobrante del
@@ -889,7 +889,7 @@ export function exigirFechaRegistrable(ocurrioEn: string | undefined): Date | nu
 }
 
 /**
- * A qué cuenta entra la plata de esta venta — RN-GAS-10.
+ * A qué cuenta entra la plata de esta venta — RN-GAS-21.
  *
  * Devuelve `null` cuando no entra ninguna: a crédito, la plata llega el día
  * que el cliente abona.

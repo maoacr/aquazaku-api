@@ -582,7 +582,7 @@ export async function registrarPagoDeCompra(
 }
 
 /**
- * El recaudo de una venta o de un cobro — RN-GAS-10.
+ * El recaudo de una venta o de un cobro — RN-GAS-21.
  *
  * ── Se llama DESDE la transacción de la venta, no desde una ruta ────────────
  *

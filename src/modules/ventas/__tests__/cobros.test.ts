@@ -105,7 +105,7 @@ describe('el cobro es un documento aparte — RN-VEN-07', () => {
 
     const { quedaSaldada } = await registrarCobro(
       /*
-       * Con transferencia hace falta decir a qué cuenta llegó — RN-GAS-10. Lo
+       * Con transferencia hace falta decir a qué cuenta llegó — RN-GAS-21. Lo
        * que este test vigila es otra cosa (que un abono cubra dos ventas), así
        * que usa la caja menor, que existe siempre.
        */

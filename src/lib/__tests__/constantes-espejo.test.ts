@@ -140,11 +140,16 @@ describe('las constantes que `web/` espeja', () => {
   })
 
   /**
-   * RN-GAS-10. De dónde puede venir la plata que entra.
+   * RN-GAS-21. De dónde puede venir la plata que entra.
    *
-   * `recaudo_de_ventas` es el que importa: es cómo el efectivo de las ventas
-   * aterriza en una caja **sin tocar M6**. Si se cae de la lista, no hay forma
-   * de meter la plata del día a la caja y el módulo queda sin fondos.
+   * `recaudo_de_ventas` es el que importa: es el origen con el que `POST
+   * /ventas` y `POST /cobros` escriben la plata de la venta en el libro,
+   * dentro de su propia transacción. Si se cae de la lista, la venta no puede
+   * escribir su recaudo y el libro queda mostrando menos plata de la que hay.
+   *
+   * Hasta el 15-dic-2026 esto decía otra cosa —que era «cómo el efectivo de
+   * las ventas aterriza en una caja», un acto posterior que alguien
+   * registraba— y eso es justo lo que RN-GAS-10 pedía y RN-GAS-21 reemplazó.
    *
    * Copia en `web/`: `TipoDeIngreso` y `TIPOS_DE_INGRESO` / `ETIQUETA_DE_INGRESO`.
    */

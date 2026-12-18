@@ -32,7 +32,7 @@ export interface DatosDeCobro {
   monto: string
   medioDePago: 'efectivo' | 'transferencia'
   /**
-   * A qué cuenta entró el abono — RN-GAS-10.
+   * A qué cuenta entró el abono — RN-GAS-21.
    *
    * Obligatoria con `transferencia` y prohibida con `efectivo`, exactamente
    * igual que en una venta: el efectivo cae en el cajón y no hay nada que
@@ -106,7 +106,7 @@ export async function registrarCobro(
       .returning()
 
     /*
-     * ── La plata del abono entra al libro — RN-GAS-10 ──────────────────────
+     * ── La plata del abono entra al libro — RN-GAS-21 ──────────────────────
      *
      * El segundo puente, y sin él el primero empeora las cosas: cobrar un
      * crédito bajaría la cartera y la plata no aparecería en ninguna cuenta.

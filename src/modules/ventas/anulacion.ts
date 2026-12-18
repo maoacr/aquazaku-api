@@ -199,7 +199,7 @@ export async function anularVenta(
     await devolverActivosDeLaVenta(tx, venta, usuario.id)
 
     /*
-     * ── Y la plata vuelve — RN-GAS-10 ───────────────────────────────────────
+     * ── Y la plata vuelve — RN-GAS-21 ───────────────────────────────────────
      *
      * Una venta anulada no movió plata, así que su recaudo tampoco puede seguir
      * contando: dejarlo vivo haría que la cuenta declarara plata que entró por
