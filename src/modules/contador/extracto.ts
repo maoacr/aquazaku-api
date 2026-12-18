@@ -49,6 +49,24 @@ const TODOS: TipoDeMovimiento[] = ['venta', 'recargo', 'cobro', 'devolucion', 'c
  */
 export type BaseContable = 'devengo' | 'caja'
 
+/**
+ * En qué renglón del devengo cae un hecho — RN-CON-11.
+ *
+ * `ingresos` es lo que se le facturó al cliente; `egresos`, lo que se causó
+ * con un tercero. Dentro de su renglón manda el `signo`: una devolución es
+ * renglón `ingresos` con `signo: -1`, o sea que RESTA de lo facturado en vez
+ * de sumar a lo causado.
+ *
+ * Es la distinción que no se puede sacar del `signo` solo. Una compra y una
+ * devolución llevan las dos `signo: -1` —por las dos sale valor— y van a
+ * renglones opuestos: la compra es un costo que se causó, la devolución es una
+ * venta que no existió. Sumarlas en el mismo total deja «lo causado» mezclando
+ * proveedores con mercadería que volvió.
+ *
+ * `null` cuando el hecho no toca el devengo: un cobro es solo caja.
+ */
+export type RenglonDeDevengo = 'ingresos' | 'egresos'
+
 export interface Movimiento {
   fecha: string
   tipo: TipoDeMovimiento
@@ -64,6 +82,12 @@ export interface Movimiento {
    * total y no al otro, sin reconstruir la regla.
    */
   bases: BaseContable[]
+  /**
+   * De qué lado del devengo cae, cuando lo toca. Viaja en la fila por lo mismo
+   * que `bases`: quien lee una cifra más chica de la que esperaba tiene que
+   * poder ver qué fila se la bajó.
+   */
+  renglonDeDevengo: RenglonDeDevengo | null
   /** RN-CON-06: de cualquier fila se llega al documento. */
   documentoId: string
   detalle: string | null
@@ -93,6 +117,13 @@ export interface Totales {
     resultado: string
     /** De los ingresos, cuánto se pactó a crédito y por lo tanto no entró. */
     aCredito: string
+    /**
+     * Cuánto de lo facturado volvió. **Ya está restado de `ingresos`** — viaja
+     * aparte para que la pantalla pueda explicar por qué el total es más chico
+     * que la suma de las ventas, en vez de mostrar una cifra que no coincide
+     * con ningún documento.
+     */
+    devoluciones: string
   }
   /** La plata que se movió de verdad en el período. */
   caja: {
@@ -198,6 +229,7 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
          * dos cosas en el mismo acto.
          */
         bases: f.medioDePago === 'credito' ? ['devengo'] : ['devengo', 'caja'],
+        renglonDeDevengo: 'ingresos',
         documentoId: f.id,
         detalle: tipo === 'recargo' ? 'Recargo por daño a una base' : null,
       })
@@ -243,6 +275,8 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
          * exactamente el doble conteo que este módulo tenía.
          */
         bases: ['caja'],
+        /* No toca el devengo: la venta que originó la deuda ya se facturó. */
+        renglonDeDevengo: null,
         documentoId: f.id,
         detalle: f.observaciones,
       })
@@ -279,6 +313,23 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
         medioDePago: null,
         /* Solo devengo, por lo mismo que dice el comentario de arriba. */
         bases: ['devengo'],
+        /*
+         * Renglón `ingresos` con `signo: -1`: RESTA de lo facturado — RN-CON-11.
+         *
+         * Lo devuelto nunca fue una venta. Sumarlo del lado de lo causado dejaba
+         * «Se facturó» en bruto y «Se causó» mezclando compras a proveedores con
+         * mercadería que volvió. El margen daba igual por los dos caminos; lo que
+         * no daba igual era cada cifra por separado, que es lo que alguien lee.
+         *
+         * ── Lo que esto NO arregla ──────────────────────────────────────────
+         *
+         * `aCredito` no baja cuando se devuelve una venta a crédito: la fila de
+         * la devolución no dice de qué medio de pago era la venta que la originó
+         * —`medioDePago` es `null` a propósito, no mueve caja— así que no hay de
+         * dónde saberlo sin volver a la venta. Con devoluciones grandes sobre
+         * ventas a crédito, `aCredito` puede quedar por encima de `ingresos`.
+         */
+        renglonDeDevengo: 'ingresos',
         documentoId: f.id,
         detalle: f.motivo,
       })
@@ -323,6 +374,8 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
          * y no una propiedad del diseño.
          */
         bases: f.medioDePago === 'credito' ? ['devengo'] : ['devengo', 'caja'],
+        /* Un costo que se causó: suma a lo causado, no resta de lo facturado. */
+        renglonDeDevengo: 'egresos',
         documentoId: f.id,
         detalle: null,
       })
@@ -365,18 +418,28 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
  * flotante y aparece un descuadre de un centavo que nadie puede explicar.
  */
 export function sumar(movimientos: Movimiento[]): Totales {
-  const devengado = { ingresos: 0, egresos: 0, aCredito: 0 }
+  const devengado = { ingresos: 0, egresos: 0, aCredito: 0, devoluciones: 0 }
   const caja = { entradas: 0, salidas: 0, efectivo: 0, transferencia: 0 }
 
   for (const m of movimientos) {
     const centavos = aCentavos(m.monto)
 
     if (m.bases.includes('devengo')) {
-      if (m.signo === 1) {
-        devengado.ingresos += centavos
-        if (m.medioDePago === 'credito') devengado.aCredito += centavos
-      } else {
-        devengado.egresos += centavos
+      /*
+       * Cada renglón acumula en SU sentido — RN-CON-11.
+       *
+       * Arriba el `signo` es el del renglón: una venta suma a lo facturado y
+       * una devolución le resta. Abajo va invertido, porque una compra lleva
+       * `signo: -1` —sale plata— y lo que se causó es una magnitud positiva.
+       * Las dos reglas son la misma leída desde cada lado, y por eso ninguna
+       * de las dos se puede deducir del `signo` solo.
+       */
+      if (m.renglonDeDevengo === 'ingresos') {
+        devengado.ingresos += m.signo * centavos
+        if (m.signo === -1) devengado.devoluciones += centavos
+        if (m.signo === 1 && m.medioDePago === 'credito') devengado.aCredito += centavos
+      } else if (m.renglonDeDevengo === 'egresos') {
+        devengado.egresos += -m.signo * centavos
       }
     }
 
@@ -403,6 +466,7 @@ export function sumar(movimientos: Movimiento[]): Totales {
       egresos: aMonto(devengado.egresos),
       resultado: aMonto(devengado.ingresos - devengado.egresos),
       aCredito: aMonto(devengado.aCredito),
+      devoluciones: aMonto(devengado.devoluciones),
     },
     caja: {
       entradas: aMonto(caja.entradas),

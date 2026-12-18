@@ -456,16 +456,17 @@ describe('las dos bases: devengo y caja', () => {
    * «acredita contra la deuda, no mueve caja» — y después la metía a `salidas`
    * igual. Acá queda fijado de qué lado cae.
    *
-   * ── Cae en `egresos`, y NO le resta a `ingresos` ──────────────────────────
+   * ── Resta de lo facturado, y no suma a lo causado ─────────────────────────
    *
-   * El título decía «baja lo facturado», y el cuerpo nunca afirmó eso: la
-   * devolución entra al devengo con `signo: -1`, que es lo que la manda a
-   * `egresos`. El `resultado` sale igual por los dos caminos —90.000 − 20.000
-   * son 70.000 se reste arriba o se sume abajo—, pero «Se facturó» queda en
-   * 90.000 y no en 70.000. Es una decisión de qué significa cada cifra, no un
-   * detalle de implementación, y acá solo se fija la que el código tiene.
+   * Hasta el 18-dic-2026 caía en `egresos`: el `resultado` salía igual —90.000
+   * menos 20.000 son 70.000 se reste arriba o se sume abajo— pero «Se facturó»
+   * quedaba en 90.000, y «Se causó» mezclaba compras con devoluciones, que no
+   * se parecen en nada.
+   *
+   * Lo devuelto nunca fue venta. Dejarlo sumado arriba es facturación fantasma:
+   * quien lee «se facturó 90.000» cree que vendió 90.000.
    */
-  it('la devolución entra al devengo como egreso y no toca la caja', async () => {
+  it('la devolución resta de lo facturado y no toca la caja', async () => {
     const { venta } = await venderACredito(9) // $90.000
     const [linea] = await db.select().from(lineasDeVenta).where(eq(lineasDeVenta.ventaId, venta.id))
 
@@ -481,8 +482,63 @@ describe('las dos bases: devengo y caja', () => {
 
     const { totales } = await extracto(SIEMPRE)
 
-    expect(totales.devengado.egresos).toBe('20000.00')
+    // 90.000 facturados menos 20.000 devueltos.
+    expect(totales.devengado.ingresos).toBe('70000.00')
+    // Y NO cae del lado de lo causado: ahí solo van las compras.
+    expect(totales.devengado.egresos).toBe('0.00')
     expect(totales.caja.salidas).toBe('0.00')
+  })
+
+  /*
+   * ── El total se tiene que poder explicar ──────────────────────────────────
+   *
+   * Restar sin decir cuánto se restó deja a quien lee con un número más chico
+   * y ninguna forma de saber por qué. `devoluciones` es lo que permite que la
+   * pantalla diga «neto de $20.000 devueltos» en vez de mostrar un 70.000 que
+   * no coincide con ninguna venta.
+   */
+  it('lo devuelto se informa aparte, para que el total se pueda explicar', async () => {
+    const { venta } = await venderACredito(9) // $90.000
+    const [linea] = await db.select().from(lineasDeVenta).where(eq(lineasDeVenta.ventaId, venta.id))
+
+    await registrarDevolucion(
+      {
+        lineaId: linea!.id,
+        cantidad: 2,
+        motivo: 'Llegaron dos botellones con la tapa rota y el cliente los devolvió',
+        estadoProducto: 'danado',
+      },
+      null,
+    )
+
+    const { totales } = await extracto(SIEMPRE)
+
+    expect(totales.devengado.devoluciones).toBe('20000.00')
+    // Sin devoluciones el renglón va en cero, no desaparece.
+    expect((await extracto({ ...SIEMPRE, tipos: ['venta'] })).totales.devengado.devoluciones).toBe(
+      '0.00',
+    )
+  })
+
+  /*
+   * El margen es el mismo por los dos caminos. Que no cambie es lo que dice
+   * que esto fue mover una cifra de renglón y no corregir una cuenta.
+   */
+  it('el margen no cambia por dónde cae la devolución', async () => {
+    const { venta } = await venderACredito(9) // $90.000
+    const [linea] = await db.select().from(lineasDeVenta).where(eq(lineasDeVenta.ventaId, venta.id))
+
+    await registrarDevolucion(
+      {
+        lineaId: linea!.id,
+        cantidad: 2,
+        motivo: 'Llegaron dos botellones con la tapa rota y el cliente los devolvió',
+        estadoProducto: 'danado',
+      },
+      null,
+    )
+
+    expect((await extracto(SIEMPRE)).totales.devengado.resultado).toBe('70000.00')
   })
 
   /*
