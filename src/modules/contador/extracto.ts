@@ -85,6 +85,18 @@ export interface Movimiento {
   signo: 1 | -1
   medioDePago: 'efectivo' | 'transferencia' | 'credito' | null
   /**
+   * El medio de pago de la venta que ORIGINÓ este movimiento — RN-CON-11.
+   *
+   * Lo llena solo la devolución, y es lo que le permite bajar `aCredito`. Su
+   * propio `medioDePago` es `null` a propósito —no mueve caja— así que sin este
+   * campo la fila no tenía cómo decir que lo devuelto se había pactado a
+   * crédito, y lo pactado no bajaba nunca.
+   *
+   * `null` en los hechos que son su propio origen: la venta, la compra y el
+   * cobro ya dicen lo suyo en `medioDePago`.
+   */
+  medioDePagoDeOrigen: 'efectivo' | 'transferencia' | 'credito' | null
+  /**
    * A qué bases aporta. Viaja en la fila y no se deduce del `tipo` afuera:
    * quien lee el extracto tiene que poder ver por qué un movimiento entró a un
    * total y no al otro, sin reconstruir la regla.
@@ -237,6 +249,7 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
          * dos cosas en el mismo acto.
          */
         bases: f.medioDePago === 'credito' ? ['devengo'] : ['devengo', 'caja'],
+        medioDePagoDeOrigen: null,
         renglonDeDevengo: 'ingresos',
         documentoId: f.id,
         detalle: tipo === 'recargo' ? 'Recargo por daño a una base' : null,
@@ -283,6 +296,7 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
          * exactamente el doble conteo que este módulo tenía.
          */
         bases: ['caja'],
+        medioDePagoDeOrigen: null,
         /* No toca el devengo: la venta que originó la deuda ya se facturó. */
         renglonDeDevengo: null,
         documentoId: f.id,
@@ -316,6 +330,13 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
          * todavía no.
          */
         monto: sql<string>`(${devoluciones.cantidad} * ${lineasDeVenta.precioFinal})::text`,
+        /*
+         * De qué medio de pago era la venta que la originó — RN-CON-11.
+         *
+         * El `innerJoin` con `ventas` ya estaba acá para el cliente; esta
+         * columna es lo único que hacía falta para que `aCredito` pueda bajar.
+         */
+        medioDePagoDeOrigen: ventas.medioDePago,
         motivo: devoluciones.motivo,
         cliente: clientes.nombre,
       })
@@ -339,6 +360,11 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
          * caja. Ponerle uno inventado descuadraría la descomposición.
          */
         medioDePago: null,
+        /*
+         * Y el medio de pago de la venta que la originó sí viaja — RN-CON-11.
+         * Es lo que distingue «no mueve caja» de «no se sabe de dónde vino».
+         */
+        medioDePagoDeOrigen: f.medioDePagoDeOrigen,
         /* Solo devengo, por lo mismo que dice el comentario de arriba. */
         bases: ['devengo'],
         /*
@@ -349,13 +375,8 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
          * mercadería que volvió. El margen daba igual por los dos caminos; lo que
          * no daba igual era cada cifra por separado, que es lo que alguien lee.
          *
-         * ── Lo que esto NO arregla ──────────────────────────────────────────
-         *
-         * `aCredito` no baja cuando se devuelve una venta a crédito: la fila de
-         * la devolución no dice de qué medio de pago era la venta que la originó
-         * —`medioDePago` es `null` a propósito, no mueve caja— así que no hay de
-         * dónde saberlo sin volver a la venta. Con devoluciones grandes sobre
-         * ventas a crédito, `aCredito` puede quedar por encima de `ingresos`.
+         * Lo pactado a crédito baja con lo facturado: eso lo resuelve
+         * `medioDePagoDeOrigen`, acá abajo, y lo suma `sumar`.
          */
         renglonDeDevengo: 'ingresos',
         documentoId: f.id,
@@ -402,6 +423,7 @@ export async function extracto({ desde, hasta, tipos }: Filtros): Promise<Extrac
          * y no una propiedad del diseño.
          */
         bases: f.medioDePago === 'credito' ? ['devengo'] : ['devengo', 'caja'],
+        medioDePagoDeOrigen: null,
         /* Un costo que se causó: suma a lo causado, no resta de lo facturado. */
         renglonDeDevengo: 'egresos',
         documentoId: f.id,
@@ -464,8 +486,34 @@ export function sumar(movimientos: Movimiento[]): Totales {
        */
       if (m.renglonDeDevengo === 'ingresos') {
         devengado.ingresos += m.signo * centavos
-        if (m.signo === -1) devengado.devoluciones += centavos
-        if (m.signo === 1 && m.medioDePago === 'credito') devengado.aCredito += centavos
+
+        if (m.signo === 1) {
+          if (m.medioDePago === 'credito') devengado.aCredito += centavos
+        } else {
+          devengado.devoluciones += centavos
+          /*
+           * ── Lo pactado a crédito baja con lo facturado — RN-CON-11 ────────
+           *
+           * `aCredito` contesta cuánto de lo facturado se pactó a crédito. Si
+           * el cliente devolvió mercadería de una venta a crédito, esa plata ya
+           * no va a entrar: la venta que la prometía no existió. Sin esta
+           * resta, una devolución grande dejaba `aCredito` POR ENCIMA de
+           * `ingresos` —«falta cobrar más de lo que se facturó»—, que es una
+           * frase imposible, y la pantalla la mostraba con todas las letras.
+           *
+           * Se resta el VALOR de lo devuelto, el mismo que bajó `ingresos`, y
+           * no `montoAcreditado`: esto es devengo, no cartera. Lo que se le
+           * bajó al cliente de lo que debe es otra pregunta y vive en
+           * `cartera.ts`.
+           *
+           * Igual que `ingresos`, puede quedar negativo en un período que
+           * contiene la devolución y no la venta que la originó. Es la
+           * aritmética del rango, la misma de siempre, y acolchonarla con un
+           * piso en cero rompería la descomposición de RN-CON-03 — el renglón
+           * dejaría de cuadrar contra las filas visibles, en silencio.
+           */
+          if (m.medioDePagoDeOrigen === 'credito') devengado.aCredito -= centavos
+        }
       } else if (m.renglonDeDevengo === 'egresos') {
         devengado.egresos += -m.signo * centavos
       }

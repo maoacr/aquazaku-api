@@ -586,6 +586,77 @@ describe('las dos bases: devengo y caja', () => {
   })
 
   /*
+   * ── Lo pactado a crédito también baja ─────────────────────────────────────
+   *
+   * `aCredito` contesta cuánto de lo facturado se pactó a crédito. Si lo
+   * facturado baja porque el cliente devolvió mercadería, lo pactado a crédito
+   * sobre esa misma mercadería baja con él: esa plata ya no va a entrar, porque
+   * la venta que la prometía no existió.
+   *
+   * Sin esto, una devolución grande sobre una venta a crédito deja `aCredito`
+   * POR ENCIMA de `ingresos` — «falta cobrar más de lo que se facturó», que es
+   * una frase imposible, y la pantalla la muestra con todas las letras.
+   */
+  it('la devolución de una venta a crédito baja lo pactado a crédito', async () => {
+    const { venta } = await venderACredito(9) // $90.000
+    const [linea] = await db.select().from(lineasDeVenta).where(eq(lineasDeVenta.ventaId, venta.id))
+
+    await registrarDevolucion(
+      {
+        lineaId: linea!.id,
+        cantidad: 2,
+        motivo: 'Llegaron dos botellones con la tapa rota y el cliente los devolvió',
+        estadoProducto: 'danado',
+      },
+      null,
+      UN_CONTEXTO,
+    )
+
+    const { totales } = await extracto(SIEMPRE)
+
+    expect(totales.devengado.ingresos).toBe('70000.00')
+    // Y lo pactado a crédito queda en lo mismo: la venta entera era a crédito.
+    expect(totales.devengado.aCredito).toBe('70000.00')
+  })
+
+  /*
+   * ── Y la de contado no lo toca ────────────────────────────────────────────
+   *
+   * El contrapeso del test de arriba. Restar de `aCredito` cada vez que algo
+   * vuelve es tan falso como no restar nunca: lo devuelto de una venta de
+   * contado nunca se pactó a crédito, y bajarlo dejaría «falta cobrar» por
+   * debajo de lo que de verdad falta cobrar.
+   *
+   * Por eso hay DOS ventas en este escenario: sin la de crédito al lado, un
+   * `aCredito` en cero pasaría igual sin que nadie supiera si el renglón está
+   * bien o simplemente vacío.
+   */
+  it('la devolución de una venta de contado no toca lo pactado a crédito', async () => {
+    await venderACredito(3) // $30.000 pactados a crédito, intactos
+    const { venta } = await venderDeContado(5) // $50.000, cobrados en el acto
+    const [linea] = await db.select().from(lineasDeVenta).where(eq(lineasDeVenta.ventaId, venta.id))
+
+    await registrarDevolucion(
+      {
+        lineaId: linea!.id,
+        cantidad: 2,
+        motivo: 'El cliente pagó en efectivo y devolvió dos botellones el mismo día',
+        estadoProducto: 'sano',
+        cuentaId: cajaId,
+      },
+      null,
+      UN_CONTEXTO,
+    )
+
+    const { totales } = await extracto(SIEMPRE)
+
+    // 30.000 + 50.000 facturados, menos los 20.000 que volvieron.
+    expect(totales.devengado.ingresos).toBe('60000.00')
+    // Y lo pactado a crédito sigue siendo el de la otra venta, entero.
+    expect(totales.devengado.aCredito).toBe('30000.00')
+  })
+
+  /*
    * El resultado devengado y el neto de caja son números DISTINTOS sobre los
    * mismos hechos, y tienen que poder divergir. Que diverjan es la prueba de
    * que son dos preguntas y no dos nombres de la misma.
